@@ -5,6 +5,7 @@ import android.app.role.RoleManager
 import android.content.Context
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -34,10 +35,16 @@ private fun SMSentryHome() {
     var allowedWords by remember { mutableStateOf(prefs.getStringSet("allow_keywords", emptySet())?.toSet() ?: emptySet()) }
     var blockedSenders by remember { mutableStateOf(prefs.getStringSet("blocked_senders", emptySet())?.toSet() ?: emptySet()) }
     var allowedSenders by remember { mutableStateOf(prefs.getStringSet("allowed_senders", emptySet())?.toSet() ?: emptySet()) }
+    var inbox by remember { mutableStateOf(SmsInboxRepository.latest(context)) }
+    var quarantine by remember { mutableStateOf(QuarantineStore.list(context)) }
 
-    fun saveRule(key: String, current: Set<String>, newValue: Set<String>, update: (Set<String>) -> Unit) {
+    fun saveRule(key: String, newValue: Set<String>, update: (Set<String>) -> Unit) {
         update(newValue)
         SmsRuleStore.update(context, key, newValue)
+    }
+    fun refreshMessages() {
+        inbox = SmsInboxRepository.latest(context)
+        quarantine = QuarantineStore.list(context)
     }
 
     MaterialTheme {
@@ -47,7 +54,7 @@ private fun SMSentryHome() {
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text("SMSentry", style = MaterialTheme.typography.headlineLarge)
-                Text("مدیریت هوشمند پیامک • فارسی و آفلاین", style = MaterialTheme.typography.bodyLarge)
+                Text("مدیریت پیامک • فارسی و پردازش محلی", style = MaterialTheme.typography.bodyLarge)
                 val isDefault = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
                     context.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_SMS)
                 Button(
@@ -65,6 +72,12 @@ private fun SMSentryHome() {
                     enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !isDefault
                 ) { Text(if (isDefault) "SMSentry برنامه پیامک پیش‌فرض است" else "انتخاب به‌عنوان برنامه پیامک پیش‌فرض") }
 
+                Text(
+                    "توجه: فیلتر پیامک معمولی با SMS_DELIVER انجام می‌شود. پشتیبانی کامل MMS هنوز آماده نیست؛ اگر پیام چندرسانه‌ای مهم دریافت می‌کنید، فعلاً برنامه قبلی پیامک را پیش‌فرض نگه دارید.",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall
+                )
+
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("رمز یکبارمصرف", style = MaterialTheme.typography.titleMedium)
@@ -75,7 +88,7 @@ private fun SMSentryHome() {
                                 prefs.edit().putBoolean("auto_copy_otp", it).apply()
                             })
                         }
-                        Text("کپی فقط با فعال‌کردن این گزینه انجام می‌شود. پیامک‌ها برای تشخیص رمز به سرور ارسال نمی‌شوند.",
+                        Text("کپی فقط با فعال‌کردن این گزینه انجام می‌شود. پیامک برای تشخیص رمز به سرور ارسال نمی‌شود.",
                             style = MaterialTheme.typography.bodySmall)
                     }
                 }
@@ -84,35 +97,80 @@ private fun SMSentryHome() {
                     title = "واژه‌ها و عبارت‌های مسدود",
                     placeholder = "مثلاً تبلیغ، فروش ویژه",
                     items = blockedWords,
-                    onAdd = { value -> saveRule("block_keywords", blockedWords, blockedWords + value, { blockedWords = it }) },
-                    onRemove = { value -> saveRule("block_keywords", blockedWords, blockedWords - value, { blockedWords = it }) }
+                    onAdd = { value -> saveRule("block_keywords", blockedWords + value, { blockedWords = it }) },
+                    onRemove = { value -> saveRule("block_keywords", blockedWords - value, { blockedWords = it }) }
                 )
                 RuleSection(
                     title = "واژه‌های مجاز (اولویت بالاتر)",
-                    placeholder = "مثلاً رمز پویا، قبض",
+                    placeholder = "مثلاً قبض، مدرسه",
                     items = allowedWords,
-                    onAdd = { value -> saveRule("allow_keywords", allowedWords, allowedWords + value, { allowedWords = it }) },
-                    onRemove = { value -> saveRule("allow_keywords", allowedWords, allowedWords - value, { allowedWords = it }) }
+                    onAdd = { value -> saveRule("allow_keywords", allowedWords + value, { allowedWords = it }) },
+                    onRemove = { value -> saveRule("allow_keywords", allowedWords - value, { allowedWords = it }) }
                 )
                 RuleSection(
                     title = "شماره‌ها و سرشماره‌های مسدود",
                     placeholder = "شماره یا سرشماره فرستنده",
                     items = blockedSenders,
-                    onAdd = { value -> saveRule("blocked_senders", blockedSenders, blockedSenders + value, { blockedSenders = it }) },
-                    onRemove = { value -> saveRule("blocked_senders", blockedSenders, blockedSenders - value, { blockedSenders = it }) }
+                    onAdd = { value -> saveRule("blocked_senders", blockedSenders + value, { blockedSenders = it }) },
+                    onRemove = { value -> saveRule("blocked_senders", blockedSenders - value, { blockedSenders = it }) }
                 )
                 RuleSection(
                     title = "فرستنده‌های مجاز",
                     placeholder = "شماره یا سرشماره معتبر",
                     items = allowedSenders,
-                    onAdd = { value -> saveRule("allowed_senders", allowedSenders, allowedSenders + value, { allowedSenders = it }) },
-                    onRemove = { value -> saveRule("allowed_senders", allowedSenders, allowedSenders - value, { allowedSenders = it }) }
+                    onAdd = { value -> saveRule("allowed_senders", allowedSenders + value, { allowedSenders = it }) },
+                    onRemove = { value -> saveRule("allowed_senders", allowedSenders - value, { allowedSenders = it }) }
                 )
-                Text(
-                    "هشدار نسخه توسعه: موتور قوانین آماده ارزیابی است، اما این نسخه هنوز پیامک را از صندوق حذف یا مسدود نمی‌کند. برای فیلترینگ عملی، تکمیل نقش برنامه پیامک پیش‌فرض و اتصال به صندوق پیامک لازم است.",
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall
-                )
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("صندوق پیامک", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { refreshMessages() }) { Text("به‌روزرسانی") }
+                }
+                if (inbox.isEmpty()) {
+                    Text("پیامی در صندوق قابل نمایش نیست. برنامه پیامک پیش‌فرض و مجوزها را بررسی کنید.",
+                        style = MaterialTheme.typography.bodySmall)
+                } else {
+                    inbox.forEach { sms ->
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(sms.sender, style = MaterialTheme.typography.titleSmall)
+                                Text(sms.body, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    java.text.DateFormat.getDateTimeInstance().format(java.util.Date(sms.receivedAt)),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text("قرنطینه و بازیابی", style = MaterialTheme.typography.titleLarge)
+                Text("پیام‌های مسدودشده به‌جای حذف، تا سقف ۱۰۰ مورد به‌صورت محلی نگهداری می‌شوند.",
+                    style = MaterialTheme.typography.bodySmall)
+                if (quarantine.isEmpty()) Text("قرنطینه خالی است", style = MaterialTheme.typography.bodySmall)
+                quarantine.forEach { sms ->
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(sms.sender, style = MaterialTheme.typography.titleSmall)
+                            Text(sms.body, style = MaterialTheme.typography.bodyMedium)
+                            Text(sms.reason, style = MaterialTheme.typography.bodySmall)
+                            Row {
+                                TextButton(onClick = {
+                                    if (SmsInboxRepository.insert(context, sms.sender, sms.body, sms.receivedAt)) {
+                                        QuarantineStore.remove(context, sms.id)
+                                        refreshMessages()
+                                    } else {
+                                        Toast.makeText(context, "برای بازیابی باید SMSentry برنامه پیامک پیش‌فرض باشد.", Toast.LENGTH_LONG).show()
+                                    }
+                                }) { Text("بازیابی به صندوق") }
+                                TextButton(onClick = {
+                                    QuarantineStore.remove(context, sms.id)
+                                    refreshMessages()
+                                }) { Text("حذف") }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
