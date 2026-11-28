@@ -30,9 +30,8 @@ class SmsReceiver : BroadcastReceiver() {
 
         val classification = SmsRuleEngine.classify(sender, body, SmsRuleStore.rules(context))
         if (isDeliver) {
-            if (classification.decision == MessageDecision.BLOCK) {
-                QuarantineStore.add(context, sender, body, receivedAt, classification.reason)
-                return
+            if (classification.decision == MessageDecision.BLOCK && QuarantineStore.hasCapacity(context)) {
+                if (QuarantineStore.add(context, sender, body, receivedAt, classification.reason)) return
             }
             if (!SmsInboxRepository.insert(context, sender, body, receivedAt)) {
                 QuarantineStore.add(
