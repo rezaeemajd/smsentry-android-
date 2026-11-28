@@ -12,8 +12,11 @@ import java.io.File
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.Cursor
+import android.database.ContentObserver
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.ContactsContract
 import android.provider.Telephony
 import android.telephony.SmsManager
@@ -84,12 +87,32 @@ private data class ThreadPreview(
 
 class MainActivity : ComponentActivity() {
     private var defaultSmsRole by mutableStateOf(false)
+    private val smsChangeVersion = mutableIntStateOf(0)
+    private var smsObserver: ContentObserver? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
-        setContent { SMSentryApp(defaultSmsRole) }
+        setContent { SMSentryApp(defaultSmsRole, smsChangeVersion.intValue) }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (smsObserver == null) {
+            smsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean, uri: Uri?) {
+                    smsChangeVersion.intValue++
+                }
+            }
+            contentResolver.registerContentObserver(Telephony.Sms.CONTENT_URI, true, smsObserver!!)
+        }
+    }
+
+    override fun onStop() {
+        smsObserver?.let { contentResolver.unregisterContentObserver(it) }
+        smsObserver = null
+        super.onStop()
     }
 
     override fun onResume() {
@@ -99,7 +122,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun SMSentryApp(isDefaultSmsApp: Boolean) {
+private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("smsentry", Context.MODE_PRIVATE) }
     var themeMode by remember { mutableStateOf(runCatching { SmsThemeMode.valueOf(prefs.getString("ui_theme", "NAVY")!!) }.getOrDefault(SmsThemeMode.NAVY)) }
@@ -136,9 +159,23 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean) {
         inbox = SmsInboxRepository.latest(context, 5000)
         quarantine = QuarantineStore.list(context)
     }
+    LaunchedEffect(smsChangeVersion) {
+        if (smsChangeVersion > 0) {
+            refresh()
+            selectedThread?.let { threadMessages = SmsInboxRepository.conversation(context, it) }
+        }
+    }
 
     val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         // onResume refreshes the held SMS role.
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
     val contactsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) Toast.makeText(context, strings.contactsPermission, Toast.LENGTH_LONG).show()
@@ -1116,6 +1153,7 @@ private fun formatSmsDate(time: Long): String {
 
 private class UiStrings(val fa: Boolean) {
     val isPersian get() = fa
+    val notifications get() = if (fa) "اعلان‌ها" else "Notifications"
     val appTitle get() = if (fa) "SMSentry" else "SMSentry"
     val settings get() = if (fa) "تنظیمات" else "Settings"
     val conversation get() = if (fa) "گفتگو" else "Conversation"
