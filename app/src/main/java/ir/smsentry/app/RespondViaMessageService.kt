@@ -4,7 +4,6 @@ import android.app.IntentService
 import android.content.Intent
 import android.os.Build
 import android.telephony.SmsManager
-import android.widget.Toast
 
 @Suppress("DEPRECATION")
 class RespondViaMessageService : IntentService("SMSentryRespondViaMessage") {
@@ -15,7 +14,7 @@ class RespondViaMessageService : IntentService("SMSentryRespondViaMessage") {
         if (destination.isBlank() || text.isBlank()) return
         try {
             val manager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                getSystemService(SmsManager::class.java)
+                getSystemService(SmsManager::class.java) ?: SmsManager.getDefault()
             } else {
                 SmsManager.getDefault()
             }
