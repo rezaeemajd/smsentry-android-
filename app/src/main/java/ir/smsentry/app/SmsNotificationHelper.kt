@@ -35,11 +35,13 @@ object SmsNotificationHelper {
             openApp,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val isPersian = context.getSharedPreferences("smsentry", Context.MODE_PRIVATE)
+            .getString("ui_language", "fa") != "en"
         val title = sender.ifBlank { "SMS" }
-        val content = if (blocked) {
-            "پیام در قرنطینه قرار گرفت"
+        val content = if (isPersian) {
+            if (blocked) "پیام در قرنطینه قرار گرفت" else "پیامک جدید دریافت شد"
         } else {
-            "پیامک جدید دریافت شد"
+            if (blocked) "Message moved to quarantine" else "New SMS received"
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.sym_action_email)
