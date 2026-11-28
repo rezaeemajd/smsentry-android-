@@ -1,20 +1,9 @@
 package ir.smsentry.app
 
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.widget.Toast
+import com.android.mms.transaction.PushReceiver
 
 /**
- * Registered to satisfy the SMS/MMS handler contract. MMS decoding, retrieval,
- * persistence and conversation display are still a planned feature.
+ * The library receiver parses WAP Push NotificationInd PDUs, creates the
+ * Telephony MMS notification row, and starts carrier-aware retrieval.
  */
-class MmsDeliverReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        Toast.makeText(
-            context,
-            "پشتیبانی پیام چندرسانه‌ای (MMS) هنوز تکمیل نشده است.",
-            Toast.LENGTH_LONG
-        ).show()
-    }
-}
+class MmsDeliverReceiver : PushReceiver()
