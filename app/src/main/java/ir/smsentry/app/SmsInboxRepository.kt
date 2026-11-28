@@ -128,6 +128,24 @@ object SmsInboxRepository {
         }
     }
 
+    /**
+     * Deletes only the explicitly selected SMS threads. The app must hold the default-SMS role.
+     * IDs are bound as selection arguments; no user-provided SQL is interpolated.
+     */
+    fun deleteThreads(context: Context, threadIds: Set<Long>): Int {
+        if (threadIds.isEmpty() || Telephony.Sms.getDefaultSmsPackage(context) != context.packageName) return 0
+        val ids = threadIds.filter { it > 0L }.distinct()
+        if (ids.isEmpty()) return 0
+        return runCatching {
+            val placeholders = ids.joinToString(",") { "?" }
+            context.contentResolver.delete(
+                Telephony.Sms.CONTENT_URI,
+                "${Telephony.Sms.THREAD_ID} IN ($placeholders)",
+                ids.map { it.toString() }.toTypedArray()
+            )
+        }.getOrDefault(0)
+    }
+
     fun markThreadRead(context: Context, threadId: Long) {
         if (Telephony.Sms.getDefaultSmsPackage(context) != context.packageName) return
         runCatching {
