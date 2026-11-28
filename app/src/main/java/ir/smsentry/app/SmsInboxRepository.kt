@@ -116,11 +116,13 @@ object SmsInboxRepository {
                 Telephony.Mms.MESSAGE_BOX, Telephony.Mms.READ, Telephony.Mms.SUBJECT,
                 Telephony.Mms.MESSAGE_TYPE
             )
+            // 132 = incoming RetrieveConf, 128 = outgoing SendReq.
+            // Keep outgoing MMS rows visible so sent/outbox/failed state is reflected in conversations.
             val selection = buildString {
-                append("${Telephony.Mms.MESSAGE_TYPE}=?")
+                append("${Telephony.Mms.MESSAGE_TYPE} IN (?,?)")
                 if (threadId != null) append(" AND ${Telephony.Mms.THREAD_ID}=?")
             }
-            val args = if (threadId != null) arrayOf("132", threadId.toString()) else arrayOf("132")
+            val args = if (threadId != null) arrayOf("132", "128", threadId.toString()) else arrayOf("132", "128")
             val result = mutableListOf<InboxSms>()
             context.contentResolver.query(
                 Telephony.Mms.CONTENT_URI, projection, selection, args,
@@ -141,7 +143,12 @@ object SmsInboxRepository {
                     result += InboxSms(
                         id = -id, sender = sender, body = body, receivedAt = dateMillis,
                         read = read, threadId = thread,
-                        type = if (box == 2) Telephony.Sms.MESSAGE_TYPE_SENT else Telephony.Sms.MESSAGE_TYPE_INBOX,
+                        type = when (box) {
+                            2 -> Telephony.Sms.MESSAGE_TYPE_SENT
+                            4 -> Telephony.Sms.MESSAGE_TYPE_OUTBOX
+                            5 -> Telephony.Sms.MESSAGE_TYPE_FAILED
+                            else -> Telephony.Sms.MESSAGE_TYPE_INBOX
+                        },
                         isMms = true, hasAttachments = attachments
                     )
                 }
