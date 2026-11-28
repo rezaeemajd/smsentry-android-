@@ -31,15 +31,20 @@ class SmsReceiver : BroadcastReceiver() {
         val classification = SmsRuleEngine.classify(sender, body, SmsRuleStore.rules(context))
         if (isDeliver) {
             if (classification.decision == MessageDecision.BLOCK && QuarantineStore.hasCapacity(context)) {
-                if (QuarantineStore.add(context, sender, body, receivedAt, classification.reason)) return
+                if (QuarantineStore.add(context, sender, body, receivedAt, classification.reason)) {
+                    SmsNotificationHelper.showIncoming(context, sender, blocked = true)
+                    return
+                }
             }
             if (!SmsInboxRepository.insert(context, sender, body, receivedAt)) {
-                QuarantineStore.add(
+                val stored = QuarantineStore.add(
                     context, sender, body, receivedAt,
                     "ذخیره پیام در صندوق پیامک ناموفق بود؛ برای بازیابی بررسی کنید"
                 )
+                if (stored) SmsNotificationHelper.showIncoming(context, sender, blocked = true)
                 return
             }
+            SmsNotificationHelper.showIncoming(context, sender, blocked = false)
         }
         copyOtpIfEnabled(context, body)
     }
