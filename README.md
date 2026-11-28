@@ -38,6 +38,8 @@ The GitHub Actions workflow uploads a debug APK only after a successful build.
 
 ## Privacy
 
+See [PRIVACY.md](PRIVACY.md) for the project's local-data and permission notes.
+
 The rule engine and quarantine storage operate locally. SMS body and sender are not sent to a remote service by this project. The quarantine is stored in app preferences and currently has a limit of 100 messages.
 
 ## Roadmap
