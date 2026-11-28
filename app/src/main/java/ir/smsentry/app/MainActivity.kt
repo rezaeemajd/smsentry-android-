@@ -453,8 +453,8 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
                             },
                             initialBody = draftMessage,
                             onCancel = { page = if (selectedThread != null) SmsPage.THREAD else SmsPage.INBOX },
-                            onSent = { recipients, body ->
-                                SmsInboxRepository.insertSent(context, recipients, body, System.currentTimeMillis())
+                            onSent = { recipients, body, isMms ->
+                                if (!isMms) SmsInboxRepository.insertSent(context, recipients, body, System.currentTimeMillis())
                                 draftRecipients = emptyList()
                                 draftMessage = ""
                                 refresh()
@@ -932,7 +932,7 @@ private fun ComposeScreen(
     initialRecipients: List<String>,
     initialBody: String,
     onCancel: () -> Unit,
-    onSent: (List<String>, String) -> Unit,
+    onSent: (List<String>, String, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -970,7 +970,9 @@ private fun ComposeScreen(
     }
     val smsPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
-            sendSmsNow(context, selectedRecipients.toList(), body, strings, selectedSubscriptionId, onSent)
+            val attached = attachment
+            if (attached != null) sendMmsNow(context, selectedRecipients.toList(), body, attached, selectedSubscriptionId, strings) { recipients, text -> onSent(recipients, text, true) }
+            else sendSmsNow(context, selectedRecipients.toList(), body, strings, selectedSubscriptionId) { recipients, text -> onSent(recipients, text, false) }
             sending = false
         } else {
             sending = false
@@ -1116,9 +1118,9 @@ private fun ComposeScreen(
                         sending = true
                         val attached = attachment
                         if (attached != null) {
-                            sendMmsNow(context, selectedRecipients.toList(), body, attached, selectedSubscriptionId, strings, onSent)
+                            sendMmsNow(context, selectedRecipients.toList(), body, attached, selectedSubscriptionId, strings) { recipients, text -> onSent(recipients, text, true) }
                         } else {
-                            sendSmsNow(context, selectedRecipients.toList(), body, strings, selectedSubscriptionId, onSent)
+                            sendSmsNow(context, selectedRecipients.toList(), body, strings, selectedSubscriptionId) { recipients, text -> onSent(recipients, text, false) }
                         }
                         sending = false
                     } else {
