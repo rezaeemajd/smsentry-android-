@@ -141,6 +141,7 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
     var inbox by remember { mutableStateOf(SmsInboxRepository.latest(context, 5000)) }
     var threadMessages by remember { mutableStateOf(emptyList<InboxSms>()) }
     var draftMessage by remember { mutableStateOf("") }
+    var draftRecipients by remember { mutableStateOf(emptyList<String>()) }
     var quarantine by remember { mutableStateOf(QuarantineStore.list(context)) }
     var showMenu by remember { mutableStateOf(false) }
     var showDefaultRoleDialog by remember { mutableStateOf(false) }
@@ -418,7 +419,7 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
                         SmsPage.THREAD -> ThreadScreen(
                             messages = threadMessages,
                             strings = strings,
-                            onReply = { draftMessage = ""; page = SmsPage.COMPOSE },
+                            onReply = { sender -> draftRecipients = listOf(sender); draftMessage = ""; page = SmsPage.COMPOSE },
                             onForward = { text -> draftMessage = text; page = SmsPage.COMPOSE },
                             onDeleteMessages = { ids ->
                                 if (Telephony.Sms.getDefaultSmsPackage(context) != context.packageName) {
@@ -436,13 +437,15 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
                         )
                         SmsPage.COMPOSE -> ComposeScreen(
                             strings = strings,
-                            initialRecipients = if (selectedThread != null) {
-                                threadMessages.firstOrNull { it.type == Telephony.Sms.MESSAGE_TYPE_INBOX }?.sender?.let { listOf(it) } ?: emptyList()
-                            } else emptyList(),
+                            initialRecipients = draftRecipients.ifEmpty {
+                                if (selectedThread != null) threadMessages.firstOrNull { it.type == Telephony.Sms.MESSAGE_TYPE_INBOX }?.sender?.let { listOf(it) } ?: emptyList() else emptyList()
+                            },
                             initialBody = draftMessage,
                             onCancel = { page = if (selectedThread != null) SmsPage.THREAD else SmsPage.INBOX },
                             onSent = { recipients, body ->
                                 SmsInboxRepository.insertSent(context, recipients, body, System.currentTimeMillis())
+                                draftRecipients = emptyList()
+                                draftMessage = ""
                                 refresh()
                                 selectedThread = recipients.firstOrNull()?.let { address ->
                                     inbox.firstOrNull { it.sender == address }?.threadId
@@ -822,7 +825,7 @@ private fun ConversationCard(
 private fun ThreadScreen(
     messages: List<InboxSms>,
     strings: UiStrings,
-    onReply: () -> Unit,
+    onReply: (String) -> Unit,
     onForward: (String) -> Unit,
     onDeleteMessages: (Set<Long>) -> Unit,
     onRefresh: () -> Unit,
@@ -833,10 +836,14 @@ private fun ThreadScreen(
     var showDeleteConfirmation by remember { mutableStateOf(false) }
     val selectedMessages = messages.filter { it.id in selectedIds }
     val selectedText = selectedMessages.sortedBy { it.receivedAt }.joinToString("\n") { it.body }
+    val selectedIncoming = selectedMessages.filter { it.type == Telephony.Sms.MESSAGE_TYPE_INBOX }
     Column(modifier.fillMaxSize()) {
         if (messages.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (selectedIds.isEmpty()) strings.selectMessages else "${selectedIds.size} ${strings.selected}", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                if (selectedIncoming.size == 1) {
+                    TextButton(onClick = { onReply(selectedIncoming.single().sender); selectedIds = emptySet() }) { Text(strings.reply) }
+                }
                 TextButton(onClick = { selectedIds = if (selectedIds.size == messages.size) emptySet() else messages.map { it.id }.toSet() }) { Text(if (selectedIds.size == messages.size) strings.clearSelection else strings.selectAll) }
                 if (selectedIds.isNotEmpty()) {
                     TextButton(onClick = {
@@ -894,7 +901,9 @@ private fun ThreadScreen(
         Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(strings.replyHint, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                FilledTonalButton(onClick = onReply) { Text(strings.reply) }
+                FilledTonalButton(onClick = {
+                    messages.firstOrNull { it.type == Telephony.Sms.MESSAGE_TYPE_INBOX }?.sender?.let(onReply)
+                }, enabled = messages.any { it.type == Telephony.Sms.MESSAGE_TYPE_INBOX }) { Text(strings.reply) }
             }
         }
     }
