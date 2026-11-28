@@ -415,7 +415,9 @@ private fun InboxScreen(
     isDefaultSmsApp: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val previews = remember(inbox) {
+    val context = LocalContext.current
+    val currentRules = remember(context) { SmsRuleStore.rules(context) }
+    val previews = remember(inbox, currentRules) {
         inbox.groupBy { if (it.threadId > 0) it.threadId else it.id }
             .map { (threadId, messages) ->
                 val latest = messages.maxByOrNull { it.receivedAt }!!
@@ -426,7 +428,7 @@ private fun InboxScreen(
                     date = latest.receivedAt,
                     count = messages.size,
                     unread = messages.any { !it.read },
-                    classification = SmsRuleEngine.classify(latest.sender, latest.body, SmsRuleStore.rules(LocalContext.current))
+                    classification = SmsRuleEngine.classify(latest.sender, latest.body, currentRules)
                 )
             }.sortedByDescending { it.date }
     }
