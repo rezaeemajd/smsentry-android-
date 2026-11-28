@@ -5,6 +5,12 @@ import android.content.ContentValues
 import android.content.Context
 import android.provider.Telephony
 
+data class MmsMediaPart(
+    val uri: android.net.Uri,
+    val mimeType: String,
+    val name: String
+)
+
 data class InboxSms(
     val id: Long,
     val sender: String,
@@ -14,7 +20,8 @@ data class InboxSms(
     val threadId: Long = 0L,
     val type: Int = Telephony.Sms.MESSAGE_TYPE_INBOX,
     val isMms: Boolean = false,
-    val hasAttachments: Boolean = false
+    val hasAttachments: Boolean = false,
+    val mediaParts: List<MmsMediaPart> = emptyList()
 )
 
 object SmsInboxRepository {
@@ -136,9 +143,9 @@ object SmsInboxRepository {
                     val read = cursor.getInt(4) != 0
                     val subject = cursor.getString(5).orEmpty()
                     val sender = queryMmsSender(context, id, outgoing = box != 1)
-                    val (text, attachments) = queryMmsParts(context, id)
+                    val (text, mediaParts) = queryMmsParts(context, id)
                     val body = text.ifBlank {
-                        subject.ifBlank { if (attachments) "پیام چندرسانه‌ای" else "MMS" }
+                        subject.ifBlank { if (mediaParts.isNotEmpty()) "پیام چندرسانه‌ای" else "MMS" }
                     }
                     result += InboxSms(
                         id = -id, sender = sender, body = body, receivedAt = dateMillis,
@@ -149,7 +156,8 @@ object SmsInboxRepository {
                             5 -> Telephony.Sms.MESSAGE_TYPE_FAILED
                             else -> Telephony.Sms.MESSAGE_TYPE_INBOX
                         },
-                        isMms = true, hasAttachments = attachments
+                        isMms = true, hasAttachments = mediaParts.isNotEmpty(),
+                        mediaParts = mediaParts
                     )
                 }
             }
@@ -168,31 +176,45 @@ object SmsInboxRepository {
         }.getOrDefault("")
     }
 
-    private fun queryMmsParts(context: Context, messageId: Long): Pair<String, Boolean> {
+    private fun queryMmsParts(context: Context, messageId: Long): Pair<String, List<MmsMediaPart>> {
         return runCatching {
             val text = StringBuilder()
-            var attachments = false
+            val mediaParts = mutableListOf<MmsMediaPart>()
             context.contentResolver.query(
                 Telephony.Mms.Part.CONTENT_URI,
-                arrayOf(Telephony.Mms.Part.CONTENT_TYPE, Telephony.Mms.Part.TEXT),
+                arrayOf(Telephony.Mms.Part._ID, Telephony.Mms.Part.CONTENT_TYPE, Telephony.Mms.Part.TEXT, Telephony.Mms.Part.NAME),
                 "${Telephony.Mms.Part.MSG_ID}=?",
                 arrayOf(messageId.toString()), null
             )?.use { cursor ->
                 while (cursor.moveToNext()) {
-                    val contentType = cursor.getString(0).orEmpty()
-                    if (contentType.startsWith("text/plain", true)) {
-                        val partText = cursor.getString(1).orEmpty()
+                    val partId = cursor.getLong(0)
+                    val contentType = cursor.getString(1).orEmpty().lowercase(java.util.Locale.ROOT)
+                    if (contentType.startsWith("text/plain")) {
+                        val partText = cursor.getString(2).orEmpty()
                         if (partText.isNotBlank()) {
                             if (text.isNotEmpty()) text.append("\\n")
                             text.append(partText)
                         }
-                    } else if (contentType.isNotBlank() && contentType != "application/smil") {
-                        attachments = true
+                    } else if (contentType.isNotBlank() && contentType != "application/smil" &&
+                        !contentType.startsWith("application/")) {
+                        val name = cursor.getString(3).orEmpty().ifBlank {
+                            when {
+                                contentType.startsWith("image/") -> "تصویر"
+                                contentType.startsWith("audio/") -> "صوت"
+                                contentType.startsWith("video/") -> "ویدئو"
+                                else -> "پیوست"
+                            }
+                        }
+                        mediaParts += MmsMediaPart(
+                            uri = ContentUris.withAppendedId(Telephony.Mms.Part.CONTENT_URI, partId),
+                            mimeType = contentType,
+                            name = name
+                        )
                     }
                 }
             }
-            text.toString() to attachments
-        }.getOrDefault("" to false)
+            text.toString() to mediaParts
+        }.getOrDefault("" to emptyList())
     }
 
     private fun query(context: Context, selection: String, args: Array<String>, limit: Int): List<InboxSms> {
