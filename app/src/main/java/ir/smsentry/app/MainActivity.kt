@@ -524,7 +524,11 @@ private fun InboxScreen(
                     date = latest.receivedAt,
                     count = messages.size,
                     unread = messages.any { !it.read },
-                    classification = SmsRuleEngine.classify(latest.sender, latest.body, currentRules)
+                    classification = if (latest.type == Telephony.Sms.MESSAGE_TYPE_SENT) {
+                        SmsRuleResult(MessageDecision.ALLOW, "sent message")
+                    } else {
+                        SmsRuleEngine.classify(latest.sender, latest.body, currentRules)
+                    }
                 )
             }.sortedByDescending { it.date }
     }
