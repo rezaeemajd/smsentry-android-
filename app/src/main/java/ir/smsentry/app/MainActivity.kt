@@ -180,6 +180,37 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
     val contactsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) Toast.makeText(context, strings.contactsPermission, Toast.LENGTH_LONG).show()
     }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val messages = SmsInboxRepository.latest(context, 5000)
+                        val quarantined = QuarantineStore.list(context)
+                        fun csv(value: String): String = "\"" + value.replace("\"", "\"\"").replace("\r", " ").replace("\n", "\\n") + "\""
+                        val output = buildString {
+                            appendLine("kind,id,sender,body,timestamp,read,type,reason")
+                            messages.forEach { sms ->
+                                appendLine(listOf("sms", sms.id.toString(), sms.sender, sms.body, sms.receivedAt.toString(), sms.read.toString(), sms.type.toString(), "").joinToString(",") { csv(it) })
+                            }
+                            quarantined.forEach { item ->
+                                appendLine(listOf("quarantine", item.id, item.sender, item.body, item.receivedAt.toString(), "", "", item.reason).joinToString(",") { csv(it) })
+                            }
+                        }
+                        context.contentResolver.openOutputStream(uri, "wt")?.bufferedWriter(Charsets.UTF_8)?.use { it.write(output) }
+                            ?: error("Could not open destination")
+                        messages.size + quarantined.size
+                    }
+                }
+                result.onSuccess { count ->
+                    Toast.makeText(context, if (fa) "خروجی $count پیام ذخیره شد." else "Exported $count messages.", Toast.LENGTH_LONG).show()
+                }.onFailure {
+                    Toast.makeText(context, if (fa) "ذخیره خروجی ناموفق بود: ${it.message}" else "Export failed: ${it.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
             runCatching {
@@ -357,6 +388,7 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
                                 } else Toast.makeText(context, strings.restoreNeedsDefault, Toast.LENGTH_LONG).show()
                             },
                             onRemoveQuarantine = { QuarantineStore.remove(context, it.id); refresh() },
+                            onExport = { exportLauncher.launch("SMSentry-messages.csv") },
                             modifier = Modifier.padding(padding)
                         )
                         SmsPage.THREAD -> ThreadScreen(
@@ -975,6 +1007,7 @@ private fun SettingsScreen(
     quarantine: List<QuarantinedSms>,
     onRestore: (QuarantinedSms) -> Unit,
     onRemoveQuarantine: (QuarantinedSms) -> Unit,
+    onExport: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1054,6 +1087,20 @@ private fun SettingsScreen(
                         }
                     }
                     HorizontalDivider()
+                }
+            }
+        }
+        item {
+            SettingsGroup(if (strings.isPersian) "پشتیبان‌گیری و انتقال" else "Backup & transfer") {
+                Text(
+                    if (strings.isPersian) "پیامک‌های دریافتی و ارسالی و موارد قرنطینه‌شده را در یک فایل CSV ذخیره کن. انتخاب محل و نام فایل با خودت است." else "Export incoming and outgoing SMS plus quarantined items to a CSV file. You choose the destination and filename.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedButton(onClick = onExport, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.Check, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (strings.isPersian) "خروجی گرفتن از همه پیام‌ها" else "Export all messages")
                 }
             }
         }
