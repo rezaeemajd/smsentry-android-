@@ -783,12 +783,11 @@ private fun ConversationCard(
                     if (item.count > 1) Text("${item.count} ${strings.messages}", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                 }
             }
-            if (selectionMode || selected) {
-                Checkbox(checked = selected, onCheckedChange = { onToggleSelection() })
-            } else if (item.unread) {
+            if (item.unread) {
                 Spacer(Modifier.width(8.dp))
                 Box(Modifier.size(9.dp).clip(CircleShape).background(colors.primary))
             }
+            Checkbox(checked = selected, onCheckedChange = { onToggleSelection() })
         }
     }
 }
