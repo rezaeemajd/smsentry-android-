@@ -4,7 +4,7 @@
 
 ## وضعیت پروژه | Project status
 
-**Current baseline: 0.3.0.** The current repository includes an SMS conversation inbox, contact-based compose, local filtering, quarantine, themes and Persian/English UI. The advanced features tracked in [Roadmap issue #1](https://github.com/rezaeemajd/smsentry-android-/issues/1) are still under implementation and must not be treated as shipped.
+**Current baseline: 0.3.1 release candidate.** The current repository includes an SMS conversation inbox, contact-based compose, local filtering, quarantine, themes and Persian/English UI. The advanced features tracked in [Roadmap issue #1](https://github.com/rezaeemajd/smsentry-android-/issues/1) are still under implementation and must not be treated as shipped.
 
 ### قابلیت‌های فعلی | Current features
 - صندوق پیامک گفتگو محور بر پایهٔ Android SMS Provider
