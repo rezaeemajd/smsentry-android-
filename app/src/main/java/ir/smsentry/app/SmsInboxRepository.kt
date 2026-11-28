@@ -153,7 +153,8 @@ object SmsInboxRepository {
     private fun queryMmsSender(context: Context, messageId: Long): String {
         return runCatching {
             context.contentResolver.query(
-                Telephony.Mms.Addr.CONTENT_URI, arrayOf(Telephony.Mms.Addr.ADDRESS),
+                Telephony.Mms.CONTENT_URI.buildUpon().appendPath(messageId.toString()).appendPath("addr").build(),
+                arrayOf(Telephony.Mms.Addr.ADDRESS),
                 "${Telephony.Mms.Addr.MSG_ID}=? AND ${Telephony.Mms.Addr.TYPE}=?",
                 arrayOf(messageId.toString(), "137"), null
             )?.use { if (it.moveToFirst()) it.getString(0).orEmpty() else "" }.orEmpty()
