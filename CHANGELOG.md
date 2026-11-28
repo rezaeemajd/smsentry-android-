@@ -1,3 +1,9 @@
+## 0.3.3
+- Restore visible Android status and navigation system bars with theme-aware icon contrast.
+- Apply safe insets to top, bottom, and keyboard-aware screens.
+- Make inbox filters and conversation bulk actions usable on narrow screens.
+- Improve responsive spacing across inbox, conversation, settings, and compose pages.
+
 # Changelog | تاریخچهٔ تغییرات
 
 ## 0.3.2 — 2026-11-28
