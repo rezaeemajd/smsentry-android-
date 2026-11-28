@@ -31,10 +31,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.WindowCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -108,6 +110,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
         setContent { SMSentryApp(defaultSmsRole, smsChangeVersion.intValue) }
@@ -167,6 +170,21 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
     val fa = language == "fa"
     val strings = remember(fa) { UiStrings(fa) }
     val colors = smsColorScheme(themeMode)
+    val activityWindow = (context as? Activity)?.window
+    SideEffect {
+        activityWindow?.let { window ->
+            window.statusBarColor = android.graphics.Color.TRANSPARENT
+            window.navigationBarColor = android.graphics.Color.TRANSPARENT
+            if (Build.VERSION.SDK_INT >= 29) {
+                window.isNavigationBarContrastEnforced = false
+                window.isStatusBarContrastEnforced = false
+            }
+            WindowCompat.getInsetsController(window, window).apply {
+                isAppearanceLightStatusBars = themeMode == SmsThemeMode.LIGHT
+                isAppearanceLightNavigationBars = themeMode == SmsThemeMode.LIGHT
+            }
+        }
+    }
     val customTypeface = remember(customFontPath) {
         runCatching { if (customFontPath.isNotBlank()) Typeface.createFromFile(customFontPath) else null }.getOrNull()
     }
@@ -327,6 +345,7 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
                 )
             ) {
                 Scaffold(
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     containerColor = if (themeMode == SmsThemeMode.GLASS) Color(0xCC0B1D33) else colors.background,
                     topBar = {
                         SmsTopBar(
@@ -378,7 +397,7 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
                             onRefresh = refresh,
                             onSetDefault = { showDefaultRoleDialog = true },
                             isDefaultSmsApp = isDefaultSmsApp,
-                            modifier = Modifier.padding(padding)
+                            modifier = Modifier.padding(padding).windowInsetsPadding(WindowInsets.navigationBars).imePadding()
                         )
                         SmsPage.SETTINGS -> SettingsScreen(
                             strings = strings,
@@ -429,7 +448,7 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
                                 Toast.makeText(context, if (fa) "$restored مورد بازیابی شد." else "$restored items restored.", Toast.LENGTH_LONG).show()
                             },
                             onExport = { exportLauncher.launch("SMSentry-messages.csv") },
-                            modifier = Modifier.padding(padding)
+                            modifier = Modifier.padding(padding).windowInsetsPadding(WindowInsets.navigationBars).imePadding()
                         )
                         SmsPage.THREAD -> ThreadScreen(
                             messages = threadMessages,
@@ -453,7 +472,7 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
                             onRefresh = {
                                 selectedThread?.let { threadMessages = SmsInboxRepository.conversation(context, it) }
                             },
-                            modifier = Modifier.padding(padding)
+                            modifier = Modifier.padding(padding).windowInsetsPadding(WindowInsets.navigationBars).imePadding()
                         )
                         SmsPage.COMPOSE -> ComposeScreen(
                             strings = strings,
@@ -472,14 +491,14 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
                                 }
                                 page = SmsPage.INBOX
                             },
-                            modifier = Modifier.padding(padding)
+                            modifier = Modifier.padding(padding).windowInsetsPadding(WindowInsets.navigationBars).imePadding()
                         )
                     }
                 }
 
                 if (page == SmsPage.INBOX) {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
+                        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars), contentAlignment = Alignment.BottomEnd) {
                         FloatingActionButton(
                             onClick = { selectedThread = null; page = SmsPage.COMPOSE },
                             modifier = Modifier.padding(20.dp),
@@ -528,7 +547,11 @@ private fun SmsTopBar(
     onMenuSearch: () -> Unit,
     onMenuRefresh: () -> Unit
 ) {
-    Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f), tonalElevation = 2.dp) {
+    Surface(
+        modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+        tonalElevation = 2.dp
+    ) {
         Column {
             Row(
                 Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 8.dp),
@@ -689,7 +712,7 @@ private fun InboxScreen(
             }
         }
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilterPill(strings.all, filter == InboxFilter.ALL) { onFilter(InboxFilter.ALL); selectedThreads = emptySet() }
@@ -963,24 +986,44 @@ private fun ThreadScreen(
     val selectedIncoming = selectedMessages.filter { it.type == Telephony.Sms.MESSAGE_TYPE_INBOX }
     Column(modifier.fillMaxSize()) {
         if (messages.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (selectedIds.isEmpty()) strings.selectMessages else "${selectedIds.size} ${strings.selected}", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                if (selectedIncoming.size == 1) {
-                    TextButton(onClick = { onReply(selectedIncoming.single().sender); selectedIds = emptySet() }) { Text(strings.reply) }
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (selectedIds.isEmpty()) strings.selectMessages else "${selectedIds.size} ${strings.selected}",
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    TextButton(
+                        onClick = {
+                            selectedIds = if (selectedIds.size == messages.size) emptySet()
+                            else messages.map { it.id }.toSet()
+                        }
+                    ) { Text(if (selectedIds.size == messages.size) strings.clearSelection else strings.selectAll) }
                 }
-                TextButton(onClick = { selectedIds = if (selectedIds.size == messages.size) emptySet() else messages.map { it.id }.toSet() }) { Text(if (selectedIds.size == messages.size) strings.clearSelection else strings.selectAll) }
                 if (selectedIds.isNotEmpty()) {
-                    TextButton(onClick = {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText("SMSentry", selectedText))
-                        Toast.makeText(context, strings.copied, Toast.LENGTH_SHORT).show()
-                    }) { Text(strings.copy) }
-                    TextButton(onClick = {
-                        val intent = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, selectedText) }
-                        context.startActivity(Intent.createChooser(intent, strings.share))
-                    }) { Text(strings.share) }
-                    TextButton(onClick = { onForward(selectedText); selectedIds = emptySet() }) { Text(strings.forward) }
-                    TextButton(onClick = { showDeleteConfirmation = true }) { Text(strings.deleteSelected) }
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (selectedIncoming.size == 1) {
+                            TextButton(onClick = { onReply(selectedIncoming.single().sender); selectedIds = emptySet() }) { Text(strings.reply) }
+                        }
+                        TextButton(onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("SMSentry", selectedText))
+                            Toast.makeText(context, strings.copied, Toast.LENGTH_SHORT).show()
+                        }) { Text(strings.copy) }
+                        TextButton(onClick = {
+                            val intent = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, selectedText) }
+                            context.startActivity(Intent.createChooser(intent, strings.share))
+                        }) { Text(strings.share) }
+                        TextButton(onClick = { onForward(selectedText); selectedIds = emptySet() }) { Text(strings.forward) }
+                        TextButton(onClick = { showDeleteConfirmation = true }) { Text(strings.deleteSelected) }
+                    }
                 }
             }
         }
