@@ -43,4 +43,18 @@ class SmsRuleEngineTest {
         val result = SmsRuleEngine.classify("5000", "برنده شدید، جایزه ویژه")
         assertEquals(MessageDecision.BLOCK, result.decision)
     }
+
+    @Test fun senderRuleDoesNotMatchAnArbitrarySubstring() {
+        val result = SmsRuleEngine.classify(
+            "09121234567", "پیام معمولی", SmsRuleSet(blockedSenders = setOf("123"))
+        )
+        assertEquals(MessageDecision.ALLOW, result.decision)
+    }
+
+    @Test fun shortCodeCanMatchSenderPrefix() {
+        val result = SmsRuleEngine.classify(
+            "3000123", "تبلیغ فروش", SmsRuleSet(blockedSenders = setOf("3000"))
+        )
+        assertEquals(MessageDecision.BLOCK, result.decision)
+    }
 }
