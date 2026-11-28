@@ -18,7 +18,9 @@ object QuarantineStore {
     private const val KEY = "quarantine_json"
     private const val MAX_ITEMS = 100
 
-    fun hasCapacity(context: Context): Boolean = list(context).size < MAX_ITEMS
+    fun remainingCapacity(context: Context): Int = (MAX_ITEMS - list(context).size).coerceAtLeast(0)
+
+    fun hasCapacity(context: Context): Boolean = remainingCapacity(context) > 0
 
     fun add(context: Context, sender: String, body: String, receivedAt: Long, reason: String): Boolean {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
