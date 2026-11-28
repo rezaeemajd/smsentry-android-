@@ -1695,6 +1695,27 @@ private fun SettingsScreen(
             }
         }
         item {
+            SettingsGroup(strings.aboutApp) {
+                Text(strings.developerName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(strings.developerRole, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/rezaeemajd/smsentry-android-")))
+                        }.onFailure {
+                            Toast.makeText(context, strings.linkOpenFailed, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Sms, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.projectGithub)
+                }
+                Text(strings.aboutVersion, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        item {
             Text(
                 strings.localPrivacy,
                 Modifier.fillMaxWidth().padding(vertical = 10.dp),
@@ -1853,6 +1874,12 @@ private class UiStrings(val fa: Boolean) {
     val isPersian get() = fa
     val notifications get() = if (fa) "اعلان‌ها" else "Notifications"
     val appTitle get() = if (fa) "SMSentry" else "SMSentry"
+    val aboutApp get() = if (fa) "دربارهٔ برنامه" else "About"
+    val developerName get() = if (fa) "امیر مجد" else "Amir Majd"
+    val developerRole get() = if (fa) "توسعه‌دهندهٔ SMSentry" else "SMSentry developer"
+    val projectGithub get() = if (fa) "مخزن پروژه در GitHub" else "Project repository on GitHub"
+    val aboutVersion get() = if (fa) "SMSentry Android • نسخهٔ 0.3.2" else "SMSentry Android • version 0.3.2"
+    val linkOpenFailed get() = if (fa) "باز کردن لینک ممکن نشد." else "Could not open link."
     val settings get() = if (fa) "تنظیمات" else "Settings"
     val conversation get() = if (fa) "گفتگو" else "Conversation"
     val newMessage get() = if (fa) "پیام جدید" else "New message"
