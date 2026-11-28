@@ -17,7 +17,7 @@ import java.io.File
  */
 class MmsSentReceiverImpl : MmsSentReceiver() {
     override fun updateInInternalDatabase(context: Context, intent: Intent, resultCode: Int) {
-        val rawUri = intent.getStringExtra(EXTRA_CONTENT_URI).orEmpty()
+        val rawUri = intent.getStringExtra(MmsSentReceiver.EXTRA_CONTENT_URI).orEmpty()
         val messageUri = runCatching { Uri.parse(rawUri) }.getOrNull()
         if (messageUri != null &&
             messageUri.scheme == "content" &&
@@ -44,7 +44,7 @@ class MmsSentReceiverImpl : MmsSentReceiver() {
         }
 
         // Keep deletion constrained to this app's cache directory.
-        val rawPath = intent.getStringExtra(EXTRA_FILE_PATH).orEmpty()
+        val rawPath = intent.getStringExtra(MmsSentReceiver.EXTRA_FILE_PATH).orEmpty()
         if (rawPath.isNotBlank()) {
             runCatching {
                 val cache = context.cacheDir.canonicalFile
