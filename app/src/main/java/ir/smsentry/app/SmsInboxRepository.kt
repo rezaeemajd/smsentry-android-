@@ -153,12 +153,23 @@ object SmsInboxRepository {
         }
         var moved = 0
         var failed = 0
+        var skipped = 0
+        var available = (100 - QuarantineStore.list(context).size).coerceAtLeast(0)
         val rules = SmsRuleStore.rules(context)
         val items = latestInbox(context, limit)
         for (sms in items) {
             val result = SmsRuleEngine.classify(sms.sender, sms.body, rules)
             if (result.decision != MessageDecision.BLOCK) continue
-            QuarantineStore.add(context, sms.sender, sms.body, sms.receivedAt, result.reason)
+            if (available <= 0) {
+                skipped++
+                continue
+            }
+            if (!QuarantineStore.add(context, sms.sender, sms.body, sms.receivedAt, result.reason)) {
+                skipped++
+                available = 0
+                continue
+            }
+            available--
             val deleted = runCatching {
                 context.contentResolver.delete(
                     ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, sms.id), null, null
@@ -166,8 +177,8 @@ object SmsInboxRepository {
             }.getOrDefault(false)
             if (deleted) moved++ else failed++
         }
-        return ReapplyResult(moved, failed, "بررسی ${items.size} پیام انجام شد.")
+        return ReapplyResult(moved, failed, skipped, "بررسی ${items.size} پیام انجام شد.")
     }
 }
 
-data class ReapplyResult(val movedToQuarantine: Int, val failed: Int, val message: String)
+data class ReapplyResult(val movedToQuarantine: Int, val failed: Int, val skippedCapacity: Int, val message: String)
