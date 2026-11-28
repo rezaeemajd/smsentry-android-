@@ -432,6 +432,11 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
                             messages = threadMessages,
                             strings = strings,
                             onReply = { sender -> draftRecipients = listOf(sender); draftMessage = ""; page = SmsPage.COMPOSE },
+                            onRetry = { failedMessage ->
+                                draftRecipients = listOf(failedMessage.sender)
+                                draftMessage = failedMessage.body
+                                page = SmsPage.COMPOSE
+                            },
                             onForward = { text -> draftMessage = text; page = SmsPage.COMPOSE },
                             onDeleteMessages = { ids ->
                                 if (Telephony.Sms.getDefaultSmsPackage(context) != context.packageName) {
@@ -838,6 +843,7 @@ private fun ThreadScreen(
     messages: List<InboxSms>,
     strings: UiStrings,
     onReply: (String) -> Unit,
+    onRetry: (InboxSms) -> Unit,
     onForward: (String) -> Unit,
     onDeleteMessages: (Set<Long>) -> Unit,
     onRefresh: () -> Unit,
@@ -878,7 +884,8 @@ private fun ThreadScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             items(messages, key = { it.id }) { sms ->
-                val sent = sms.type == Telephony.Sms.MESSAGE_TYPE_SENT
+                val sent = sms.type != Telephony.Sms.MESSAGE_TYPE_INBOX
+                val failed = sms.type == Telephony.Sms.MESSAGE_TYPE_FAILED
                 val selected = sms.id in selectedIds
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = if (sent) Arrangement.End else Arrangement.Start) {
                     Checkbox(checked = selected, onCheckedChange = { checked -> selectedIds = if (checked) selectedIds + sms.id else selectedIds - sms.id })
@@ -896,6 +903,35 @@ private fun ThreadScreen(
                                 Text(if (strings.fa) "پیوست چندرسانه‌ای" else "Multimedia attachment", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text(formatSmsDate(sms.receivedAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            val deliveryLabel = when (sms.type) {
+                                Telephony.Sms.MESSAGE_TYPE_SENT -> if (strings.fa) "✓ ارسال‌شده" else "✓ Sent"
+                                Telephony.Sms.MESSAGE_TYPE_OUTBOX,
+                                Telephony.Sms.MESSAGE_TYPE_QUEUED -> if (strings.fa) "◷ در صف ارسال" else "◷ Queued"
+                                Telephony.Sms.MESSAGE_TYPE_FAILED -> if (strings.fa) "⚠ ارسال ناموفق" else "⚠ Failed"
+                                else -> ""
+                            }
+                            if (deliveryLabel.isNotEmpty()) {
+                                Text(
+                                    deliveryLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (failed) {
+                                TextButton(
+                                    onClick = { onRetry(sms) },
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                ) {
+                                    Text(if (strings.fa) "تلاش مجدد" else "Try again")
+                                }
+                                if (sms.isMms) {
+                                    Text(
+                                        if (strings.fa) "برای ارسال دوباره، فایل پیوست را مجدداً انتخاب کنید." else "Select the attachment again before resending.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                     }
                 }
