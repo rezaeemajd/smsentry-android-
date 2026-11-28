@@ -135,7 +135,7 @@ object SmsInboxRepository {
                     val box = cursor.getInt(3)
                     val read = cursor.getInt(4) != 0
                     val subject = cursor.getString(5).orEmpty()
-                    val sender = queryMmsSender(context, id)
+                    val sender = queryMmsSender(context, id, outgoing = box != 1)
                     val (text, attachments) = queryMmsParts(context, id)
                     val body = text.ifBlank {
                         subject.ifBlank { if (attachments) "پیام چندرسانه‌ای" else "MMS" }
@@ -157,13 +157,13 @@ object SmsInboxRepository {
         }.getOrDefault(emptyList())
     }
 
-    private fun queryMmsSender(context: Context, messageId: Long): String {
+    private fun queryMmsSender(context: Context, messageId: Long, outgoing: Boolean): String {
         return runCatching {
             context.contentResolver.query(
                 Telephony.Mms.CONTENT_URI.buildUpon().appendPath(messageId.toString()).appendPath("addr").build(),
                 arrayOf(Telephony.Mms.Addr.ADDRESS),
                 "${Telephony.Mms.Addr.MSG_ID}=? AND ${Telephony.Mms.Addr.TYPE}=?",
-                arrayOf(messageId.toString(), "137"), null
+                arrayOf(messageId.toString(), if (outgoing) "151" else "137"), null
             )?.use { if (it.moveToFirst()) it.getString(0).orEmpty() else "" }.orEmpty()
         }.getOrDefault("")
     }
