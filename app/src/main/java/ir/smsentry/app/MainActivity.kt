@@ -58,7 +58,7 @@ private fun SMSentryHome(isDefaultSmsApp: Boolean) {
     fun requestSmsRole() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val role = context.getSystemService(RoleManager::class.java)
-            if (role?.isRoleAvailable(RoleManager.ROLE_SMS) == true && !role.isRoleHeld(RoleManager.ROLE_SMS)) {
+            if (role != null && role.isRoleAvailable(RoleManager.ROLE_SMS) && !role.isRoleHeld(RoleManager.ROLE_SMS)) {
                 (context as? Activity)?.startActivityForResult(
                     role.createRequestRoleIntent(RoleManager.ROLE_SMS), 77
                 )
