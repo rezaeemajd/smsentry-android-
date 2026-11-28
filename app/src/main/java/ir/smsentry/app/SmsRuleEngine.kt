@@ -22,8 +22,7 @@ data class SmsRuleSet(
 object SmsRuleEngine {
     private val otpContext = Regex("(?i)(رمز|کد|code|otp|verification|تایید|تأیید|ورود)")
     private val bankContext = Regex("(?i)(بانک|bank|برداشت|واریز|مانده|کارت|تراکنش|خرید|انتقال|پرداخت|شاپرک|رمز پویا)")
-    private val highConfidenceSpam = Regex("(?i)(لغو\s*11|لغو\s*تبلیغات|جوایز?\s*ویژه|برنده\s*شدید|سود\s*تضمینی|وام\s*فوری)")
-    private val phoneLike = Regex("[+]?\\d{3,15}")
+    private val highConfidenceSpam = Regex("(?i)(لغو\\s*11|لغو\\s*تبلیغات|جوایز?\\s*ویژه|برنده\\s*شدید|سود\\s*تضمینی|وام\\s*فوری)")
 
     fun normalize(input: String): String {
         val digits = mapOf(
@@ -37,6 +36,7 @@ object SmsRuleEngine {
                 when (ch) {
                     'ي' -> append('ی')
                     'ك' -> append('ک')
+                    in '\u064b'..'\u065f', '\u0670',
                     '\u200c', '\u200f', '\ufeff' -> Unit
                     else -> append(digits[ch] ?: ch)
                 }
@@ -44,17 +44,17 @@ object SmsRuleEngine {
         }.lowercase().trim()
     }
 
-    fun classify(sender: String, body: String, rules: SmsRuleSet): SmsRuleResult {
+    fun classify(sender: String, body: String, rules: SmsRuleSet = SmsRuleSet()): SmsRuleResult {
         val normalizedSender = normalize(sender)
         val normalizedBody = normalize(body)
 
-        // User allow rules always take precedence, including over heuristics.
+        // Explicit allow rules have precedence, as users expect.
         rules.allowedSenders.map(::normalize).firstOrNull { it.isNotBlank() && normalizedSender.contains(it) }
             ?.let { return SmsRuleResult(MessageDecision.ALLOW, "شماره در فهرست مجاز است", it) }
         rules.allowedKeywords.map(::normalize).firstOrNull { it.isNotBlank() && normalizedBody.contains(it) }
             ?.let { return SmsRuleResult(MessageDecision.ALLOW, "پیام شامل واژه مجاز است", it) }
 
-        // Protect likely authentication and financial messages from accidental filtering.
+        // Conservative protection: never automatically block likely OTP or financial messages.
         if (otpContext.containsMatchIn(normalizedBody)) {
             return SmsRuleResult(MessageDecision.PROTECT, "احتمالاً پیام رمز یا تأیید هویت است")
         }
