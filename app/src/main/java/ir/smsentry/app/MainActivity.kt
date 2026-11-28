@@ -1,200 +1,747 @@
 package ir.smsentry.app
 
+import android.Manifest
 import android.app.Activity
 import android.app.role.RoleManager
+import android.content.ContentResolver
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.database.Cursor
 import android.os.Build
 import android.os.Bundle
+import android.provider.ContactsContract
+import android.provider.Telephony
+import android.telephony.SmsManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
+
+private enum class SmsPage { INBOX, SETTINGS, THREAD, COMPOSE }
+private enum class InboxFilter { ALL, PERSONAL, PROMO, PROTECTED }
+private enum class SmsThemeMode { LIGHT, BLACK, NAVY, GLASS }
+private enum class SmsFontChoice { SYSTEM, VAZIRMATN, SHABNAM, SAHEL, ESTEDAD }
+
+private data class ContactEntry(val name: String, val number: String)
+private data class ThreadPreview(
+    val threadId: Long,
+    val sender: String,
+    val preview: String,
+    val date: Long,
+    val count: Int,
+    val unread: Boolean,
+    val classification: SmsRuleResult
+)
 
 class MainActivity : ComponentActivity() {
     private var defaultSmsRole by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { SMSentryHome(defaultSmsRole) }
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        setContent { SMSentryApp(defaultSmsRole) }
     }
 
     override fun onResume() {
         super.onResume()
-        defaultSmsRole = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_SMS) == true
+        defaultSmsRole = Telephony.Sms.getDefaultSmsPackage(this) == packageName
     }
 }
 
 @Composable
-private fun SMSentryHome(isDefaultSmsApp: Boolean) {
+private fun SMSentryApp(isDefaultSmsApp: Boolean) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("smsentry", Context.MODE_PRIVATE) }
+    var themeMode by remember { mutableStateOf(runCatching { SmsThemeMode.valueOf(prefs.getString("ui_theme", "NAVY")!!) }.getOrDefault(SmsThemeMode.NAVY)) }
+    var language by remember { mutableStateOf(prefs.getString("ui_language", "fa") ?: "fa") }
+    var fontChoice by remember { mutableStateOf(runCatching { SmsFontChoice.valueOf(prefs.getString("ui_font", "VAZIRMATN")!!) }.getOrDefault(SmsFontChoice.VAZIRMATN)) }
     var autoCopy by remember { mutableStateOf(prefs.getBoolean("auto_copy_otp", false)) }
-    var blockedWords by remember { mutableStateOf(prefs.getStringSet("block_keywords", emptySet())?.toSet() ?: emptySet()) }
-    var allowedWords by remember { mutableStateOf(prefs.getStringSet("allow_keywords", emptySet())?.toSet() ?: emptySet()) }
-    var blockedSenders by remember { mutableStateOf(prefs.getStringSet("blocked_senders", emptySet())?.toSet() ?: emptySet()) }
-    var allowedSenders by remember { mutableStateOf(prefs.getStringSet("allowed_senders", emptySet())?.toSet() ?: emptySet()) }
-    var inbox by remember { mutableStateOf(SmsInboxRepository.latest(context)) }
+    var page by remember { mutableStateOf(SmsPage.INBOX) }
+    var selectedThread by remember { mutableStateOf<Long?>(null) }
+    var searchOpen by remember { mutableStateOf(false) }
+    var searchText by remember { mutableStateOf("") }
+    var inboxFilter by remember { mutableStateOf(InboxFilter.ALL) }
+    var inbox by remember { mutableStateOf(SmsInboxRepository.latest(context, 5000)) }
+    var threadMessages by remember { mutableStateOf(emptyList<InboxSms>()) }
     var quarantine by remember { mutableStateOf(QuarantineStore.list(context)) }
-    var showRoleWarning by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
+    var showDefaultRoleDialog by remember { mutableStateOf(false) }
+    var reapplyBusy by remember { mutableStateOf(false) }
+    var reapplySummary by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
 
-    fun saveRule(key: String, newValue: Set<String>, update: (Set<String>) -> Unit) {
-        update(newValue)
-        SmsRuleStore.update(context, key, newValue)
-    }
-    fun refreshMessages() {
-        inbox = SmsInboxRepository.latest(context)
+    val fa = language == "fa"
+    val strings = remember(fa) { UiStrings(fa) }
+    val colors = smsColorScheme(themeMode)
+    val fontFamily = selectedFont(fontChoice)
+    val refresh = {
+        inbox = SmsInboxRepository.latest(context, 5000)
         quarantine = QuarantineStore.list(context)
     }
-    fun requestSmsRole() {
+
+    val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        // onResume refreshes the held SMS role.
+    }
+    val contactsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) Toast.makeText(context, strings.contactsPermission, Toast.LENGTH_LONG).show()
+    }
+
+    fun requestDefaultRole() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val role = context.getSystemService(RoleManager::class.java)
-            if (role != null && role.isRoleAvailable(RoleManager.ROLE_SMS) && !role.isRoleHeld(RoleManager.ROLE_SMS)) {
-                (context as? Activity)?.startActivityForResult(
-                    role.createRequestRoleIntent(RoleManager.ROLE_SMS), 77
-                )
+            val roleManager = context.getSystemService(RoleManager::class.java)
+            if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_SMS) && !roleManager.isRoleHeld(RoleManager.ROLE_SMS)) {
+                roleLauncher.launch(roleManager.createRequestRoleIntent(RoleManager.ROLE_SMS))
             }
         }
     }
 
-    MaterialTheme {
-        Surface(Modifier.fillMaxSize()) {
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text("SMSentry", style = MaterialTheme.typography.headlineLarge)
-                Text("مدیریت پیامک • فارسی و پردازش محلی", style = MaterialTheme.typography.bodyLarge)
+    fun openThread(threadId: Long) {
+        selectedThread = threadId
+        threadMessages = SmsInboxRepository.conversation(context, threadId)
+        SmsInboxRepository.markThreadRead(context, threadId)
+        refresh()
+        page = SmsPage.THREAD
+    }
 
-                if (showRoleWarning) {
-                    AlertDialog(
-                        onDismissRequest = { showRoleWarning = false },
-                        title = { Text("پیش از تغییر برنامه پیامک") },
-                        text = {
-                            Text("فیلتر SMS در این نسخه فعال می‌شود، اما دریافت و نمایش کامل MMS هنوز پیاده‌سازی نشده است. ممکن است پیام چندرسانه‌ای در SMSentry نمایش داده نشود. اگر MMS برایتان مهم است، فعلاً برنامه قبلی را پیش‌فرض نگه دارید.")
-                        },
-                        confirmButton = {
-                            TextButton(onClick = {
-                                showRoleWarning = false
-                                requestSmsRole()
-                            }) { Text("متوجه‌ام؛ ادامه") }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { showRoleWarning = false }) { Text("انصراف") }
+    fun reapply() {
+        if (!isDefaultSmsApp) {
+            reapplySummary = strings.defaultNeeded
+            return
+        }
+        reapplyBusy = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { SmsInboxRepository.reapplyRules(context) }
+            refresh()
+            reapplySummary = "${result.message} • ${if (fa) "قرنطینه: ${result.movedToQuarantine}، خطا: ${result.failed}" else "Quarantined: ${result.movedToQuarantine}, failed: ${result.failed}"}"
+            reapplyBusy = false
+        }
+    }
+
+    BackHandler(enabled = page != SmsPage.INBOX || searchOpen) {
+        when {
+            searchOpen -> { searchOpen = false; searchText = "" }
+            page == SmsPage.THREAD -> page = SmsPage.INBOX
+            page == SmsPage.COMPOSE -> page = if (selectedThread != null) SmsPage.THREAD else SmsPage.INBOX
+            else -> page = SmsPage.INBOX
+        }
+    }
+
+    CompositionLocalProvider(
+        LocalLayoutDirection provides if (fa) LayoutDirection.Rtl else LayoutDirection.Ltr
+    ) {
+        MaterialTheme(
+            colorScheme = colors,
+            typography = MaterialTheme.typography.copy(
+                headlineLarge = MaterialTheme.typography.headlineLarge.copy(fontFamily = fontFamily, fontWeight = FontWeight.Bold),
+                headlineMedium = MaterialTheme.typography.headlineMedium.copy(fontFamily = fontFamily, fontWeight = FontWeight.Bold),
+                titleLarge = MaterialTheme.typography.titleLarge.copy(fontFamily = fontFamily, fontWeight = FontWeight.SemiBold),
+                titleMedium = MaterialTheme.typography.titleMedium.copy(fontFamily = fontFamily, fontWeight = FontWeight.SemiBold),
+                bodyLarge = MaterialTheme.typography.bodyLarge.copy(fontFamily = fontFamily),
+                bodyMedium = MaterialTheme.typography.bodyMedium.copy(fontFamily = fontFamily),
+                bodySmall = MaterialTheme.typography.bodySmall.copy(fontFamily = fontFamily),
+                labelLarge = MaterialTheme.typography.labelLarge.copy(fontFamily = fontFamily),
+                labelMedium = MaterialTheme.typography.labelMedium.copy(fontFamily = fontFamily),
+                labelSmall = MaterialTheme.typography.labelSmall.copy(fontFamily = fontFamily)
+            )
+        ) {
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        listOf(colors.background, if (themeMode == SmsThemeMode.GLASS) Color(0xFF142E50) else colors.background)
+                    )
+                )
+            ) {
+                Scaffold(
+                    containerColor = if (themeMode == SmsThemeMode.GLASS) Color(0xCC0B1D33) else colors.background,
+                    topBar = {
+                        SmsTopBar(
+                            title = when (page) {
+                                SmsPage.INBOX -> strings.appTitle
+                                SmsPage.SETTINGS -> strings.settings
+                                SmsPage.THREAD -> threadMessages.firstOrNull()?.sender ?: strings.conversation
+                                SmsPage.COMPOSE -> strings.newMessage
+                            },
+                            page = page,
+                            searchOpen = searchOpen,
+                            searchText = searchText,
+                            strings = strings,
+                            onBack = {
+                                page = when (page) {
+                                    SmsPage.THREAD -> SmsPage.INBOX
+                                    SmsPage.COMPOSE -> if (selectedThread != null) SmsPage.THREAD else SmsPage.INBOX
+                                    else -> SmsPage.INBOX
+                                }
+                            },
+                            onSearch = { searchOpen = !searchOpen; if (!searchOpen) searchText = "" },
+                            onSearchText = { searchText = it },
+                            onMenu = { showMenu = true }
+                        )
+                    },
+                    floatingActionButton = {
+                        if (page == SmsPage.INBOX) {
+                            FloatingActionButton(
+                                onClick = { selectedThread = null; page = SmsPage.COMPOSE },
+                                containerColor = colors.primary,
+                                contentColor = colors.onPrimary,
+                                shape = CircleShape
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = strings.newMessage)
+                            }
                         }
+                    }
+                ) { padding ->
+                    when (page) {
+                        SmsPage.INBOX -> InboxScreen(
+                            inbox = inbox,
+                            query = searchText,
+                            filter = inboxFilter,
+                            strings = strings,
+                            onFilter = { inboxFilter = it },
+                            onOpen = ::openThread,
+                            onRefresh = refresh,
+                            onSetDefault = { showDefaultRoleDialog = true },
+                            isDefaultSmsApp = isDefaultSmsApp,
+                            modifier = Modifier.padding(padding)
+                        )
+                        SmsPage.SETTINGS -> SettingsScreen(
+                            strings = strings,
+                            themeMode = themeMode,
+                            onTheme = {
+                                themeMode = it
+                                prefs.edit().putString("ui_theme", it.name).apply()
+                            },
+                            language = language,
+                            onLanguage = {
+                                language = it
+                                prefs.edit().putString("ui_language", it).apply()
+                            },
+                            fontChoice = fontChoice,
+                            onFont = {
+                                fontChoice = it
+                                prefs.edit().putString("ui_font", it.name).apply()
+                            },
+                            autoCopy = autoCopy,
+                            onAutoCopy = {
+                                autoCopy = it
+                                prefs.edit().putBoolean("auto_copy_otp", it).apply()
+                            },
+                            onReapply = ::reapply,
+                            reapplyBusy = reapplyBusy,
+                            reapplySummary = reapplySummary,
+                            quarantine = quarantine,
+                            onRestore = { item ->
+                                if (SmsInboxRepository.insert(context, item.sender, item.body, item.receivedAt)) {
+                                    QuarantineStore.remove(context, item.id)
+                                    refresh()
+                                } else Toast.makeText(context, strings.restoreNeedsDefault, Toast.LENGTH_LONG).show()
+                            },
+                            onRemoveQuarantine = { QuarantineStore.remove(context, it.id); refresh() },
+                            modifier = Modifier.padding(padding)
+                        )
+                        SmsPage.THREAD -> ThreadScreen(
+                            messages = threadMessages,
+                            strings = strings,
+                            onReply = { page = SmsPage.COMPOSE },
+                            onRefresh = {
+                                selectedThread?.let { threadMessages = SmsInboxRepository.conversation(context, it) }
+                            },
+                            modifier = Modifier.padding(padding)
+                        )
+                        SmsPage.COMPOSE -> ComposeScreen(
+                            strings = strings,
+                            initialRecipients = emptyList(),
+                            onCancel = { page = if (selectedThread != null) SmsPage.THREAD else SmsPage.INBOX },
+                            onSent = { recipients, body ->
+                                SmsInboxRepository.insertSent(context, recipients, body, System.currentTimeMillis())
+                                refresh()
+                                selectedThread = recipients.firstOrNull()?.let { address ->
+                                    inbox.firstOrNull { it.sender == address }?.threadId
+                                }
+                                page = SmsPage.INBOX
+                            },
+                            modifier = Modifier.padding(padding)
+                        )
+                    }
+                }
+
+                DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(strings.settings) },
+                        leadingIcon = { Icon(Icons.Default.Settings, null) },
+                        onClick = { showMenu = false; page = SmsPage.SETTINGS }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(strings.search) },
+                        leadingIcon = { Icon(Icons.Default.Search, null) },
+                        onClick = { showMenu = false; searchOpen = true }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(strings.refresh) },
+                        leadingIcon = { Icon(Icons.Default.Sms, null) },
+                        onClick = { showMenu = false; refresh() }
                     )
                 }
 
-                Button(
-                    onClick = { showRoleWarning = true },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !isDefaultSmsApp
-                ) { Text(if (isDefaultSmsApp) "SMSentry برنامه پیامک پیش‌فرض است" else "انتخاب به‌عنوان برنامه پیامک پیش‌فرض") }
-
-                Text(
-                    "توجه: فیلتر پیامک معمولی با SMS_DELIVER انجام می‌شود. پشتیبانی کامل MMS هنوز آماده نیست؛ اگر پیام چندرسانه‌ای مهم دریافت می‌کنید، فعلاً برنامه قبلی پیامک را پیش‌فرض نگه دارید.",
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall
-                )
-
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("رمز یکبارمصرف", style = MaterialTheme.typography.titleMedium)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("کپی خودکار OTP", Modifier.weight(1f))
-                            Switch(checked = autoCopy, onCheckedChange = {
-                                autoCopy = it
-                                prefs.edit().putBoolean("auto_copy_otp", it).apply()
-                            })
+                if (showDefaultRoleDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showDefaultRoleDialog = false },
+                        title = { Text(strings.defaultSmsTitle) },
+                        text = { Text(strings.defaultSmsWarning) },
+                        confirmButton = {
+                            TextButton(onClick = { showDefaultRoleDialog = false; requestDefaultRole() }) { Text(strings.continueText) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showDefaultRoleDialog = false }) { Text(strings.cancel) }
                         }
-                        Text("کپی فقط با فعال‌کردن این گزینه انجام می‌شود. پیامک برای تشخیص رمز به سرور ارسال نمی‌شود.",
-                            style = MaterialTheme.typography.bodySmall)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmsTopBar(
+    title: String,
+    page: SmsPage,
+    searchOpen: Boolean,
+    searchText: String,
+    strings: UiStrings,
+    onBack: () -> Unit,
+    onSearch: () -> Unit,
+    onSearchText: (String) -> Unit,
+    onMenu: () -> Unit
+) {
+    Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f), tonalElevation = 2.dp) {
+        Column {
+            Row(
+                Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (page != SmsPage.INBOX) {
+                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = strings.back) }
+                } else {
+                    Box(
+                        Modifier.padding(horizontal = 8.dp).size(40.dp).clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Sms, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
                     }
                 }
-
-                RuleSection(
-                    title = "واژه‌ها و عبارت‌های مسدود",
-                    placeholder = "مثلاً تبلیغ، فروش ویژه",
-                    items = blockedWords,
-                    onAdd = { value -> saveRule("block_keywords", blockedWords + value, { blockedWords = it }) },
-                    onRemove = { value -> saveRule("block_keywords", blockedWords - value, { blockedWords = it }) }
-                )
-                RuleSection(
-                    title = "واژه‌های مجاز (اولویت بالاتر)",
-                    placeholder = "مثلاً قبض، مدرسه",
-                    items = allowedWords,
-                    onAdd = { value -> saveRule("allow_keywords", allowedWords + value, { allowedWords = it }) },
-                    onRemove = { value -> saveRule("allow_keywords", allowedWords - value, { allowedWords = it }) }
-                )
-                RuleSection(
-                    title = "شماره‌ها و سرشماره‌های مسدود",
-                    placeholder = "شماره یا سرشماره فرستنده",
-                    items = blockedSenders,
-                    onAdd = { value -> saveRule("blocked_senders", blockedSenders + value, { blockedSenders = it }) },
-                    onRemove = { value -> saveRule("blocked_senders", blockedSenders - value, { blockedSenders = it }) }
-                )
-                RuleSection(
-                    title = "فرستنده‌های مجاز",
-                    placeholder = "شماره یا سرشماره معتبر",
-                    items = allowedSenders,
-                    onAdd = { value -> saveRule("allowed_senders", allowedSenders + value, { allowedSenders = it }) },
-                    onRemove = { value -> saveRule("allowed_senders", allowedSenders - value, { allowedSenders = it }) }
-                )
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("صندوق پیامک", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { refreshMessages() }) { Text("به‌روزرسانی") }
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (page == SmsPage.INBOX) {
+                    IconButton(onClick = onSearch) { Icon(Icons.Default.Search, contentDescription = strings.search) }
+                    Box {
+                        IconButton(onClick = onMenu) { Icon(Icons.Default.MoreVert, contentDescription = strings.more) }
+                    }
                 }
-                if (inbox.isEmpty()) {
-                    Text("پیامی در صندوق قابل نمایش نیست. برنامه پیامک پیش‌فرض و مجوزها را بررسی کنید.",
-                        style = MaterialTheme.typography.bodySmall)
-                } else {
-                    inbox.forEach { sms ->
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text(sms.sender, style = MaterialTheme.typography.titleSmall)
-                                Text(sms.body, style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    java.text.DateFormat.getDateTimeInstance().format(java.util.Date(sms.receivedAt)),
-                                    style = MaterialTheme.typography.labelSmall
-                                )
+            }
+            if (searchOpen && page == SmsPage.INBOX) {
+                OutlinedTextField(
+                    value = searchText,
+                    onValueChange = onSearchText,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    singleLine = true,
+                    placeholder = { Text(strings.searchSenderOrMessage) },
+                    leadingIcon = { Icon(Icons.Default.Search, null) },
+                    trailingIcon = {
+                        if (searchText.isNotEmpty()) IconButton(onClick = { onSearchText("") }) {
+                            Icon(Icons.Default.Close, contentDescription = strings.clear)
+                        }
+                    },
+                    shape = RoundedCornerShape(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InboxScreen(
+    inbox: List<InboxSms>,
+    query: String,
+    filter: InboxFilter,
+    strings: UiStrings,
+    onFilter: (InboxFilter) -> Unit,
+    onOpen: (Long) -> Unit,
+    onRefresh: () -> Unit,
+    onSetDefault: () -> Unit,
+    isDefaultSmsApp: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val previews = remember(inbox) {
+        inbox.groupBy { if (it.threadId > 0) it.threadId else it.id }
+            .map { (threadId, messages) ->
+                val latest = messages.maxByOrNull { it.receivedAt }!!
+                ThreadPreview(
+                    threadId = threadId,
+                    sender = latest.sender,
+                    preview = latest.body,
+                    date = latest.receivedAt,
+                    count = messages.size,
+                    unread = messages.any { !it.read },
+                    classification = SmsRuleEngine.classify(latest.sender, latest.body, SmsRuleStore.rules(LocalContext.current))
+                )
+            }.sortedByDescending { it.date }
+    }
+    val filtered = previews.filter { item ->
+        val searchMatch = query.isBlank() ||
+            item.sender.contains(query, true) || item.preview.contains(query, true)
+        val typeMatch = when (filter) {
+            InboxFilter.ALL -> true
+            InboxFilter.PERSONAL -> item.classification.decision == MessageDecision.ALLOW
+            InboxFilter.PROMO -> item.classification.decision == MessageDecision.BLOCK
+            InboxFilter.PROTECTED -> item.classification.decision == MessageDecision.PROTECT
+        }
+        searchMatch && typeMatch
+    }
+
+    Column(modifier.fillMaxSize()) {
+        if (!isDefaultSmsApp) {
+            Card(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).clickable(onClick = onSetDefault),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+            ) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(strings.setDefaultSms, fontWeight = FontWeight.SemiBold)
+                        Text(strings.defaultSmsNeededForFiltering, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text("›", style = MaterialTheme.typography.headlineMedium)
+                }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterPill(strings.all, filter == InboxFilter.ALL) { onFilter(InboxFilter.ALL) }
+            FilterPill(strings.personal, filter == InboxFilter.PERSONAL) { onFilter(InboxFilter.PERSONAL) }
+            FilterPill(strings.promotions, filter == InboxFilter.PROMO) { onFilter(InboxFilter.PROMO) }
+            FilterPill(strings.protected, filter == InboxFilter.PROTECTED) { onFilter(InboxFilter.PROTECTED) }
+        }
+        if (filtered.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Default.Sms, null, modifier = Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
+                    Text(strings.emptyInbox, style = MaterialTheme.typography.titleMedium)
+                    Text(strings.emptyInboxHint, style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = onRefresh) { Text(strings.refresh) }
+                }
+            }
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 100.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(filtered, key = { it.threadId }) { item ->
+                    ConversationCard(item, strings) { onOpen(item.threadId) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterPill(text: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        modifier = Modifier.clickable(onClick = onClick),
+        shape = RoundedCornerShape(50),
+        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+    ) {
+        Text(
+            text,
+            Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelLarge
+        )
+    }
+}
+
+@Composable
+private fun ConversationCard(item: ThreadPreview, strings: UiStrings, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val avatarColor = colors.primary.copy(alpha = 0.18f)
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = colors.surface.copy(alpha = 0.93f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(48.dp).clip(CircleShape).background(avatarColor), contentAlignment = Alignment.Center) {
+                Text(
+                    item.sender.firstOrNull()?.toString() ?: "•",
+                    color = colors.primary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 21.sp
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(item.sender, Modifier.weight(1f), fontWeight = if (item.unread) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(formatSmsDate(item.date), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                }
+                Text(item.preview.ifBlank { strings.noMessageText }, maxLines = 2, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val label = when (item.classification.decision) {
+                        MessageDecision.BLOCK -> strings.promotion
+                        MessageDecision.PROTECT -> strings.protectedLabel
+                        MessageDecision.ALLOW -> ""
+                    }
+                    if (label.isNotEmpty()) {
+                        Surface(shape = RoundedCornerShape(8.dp), color = colors.secondaryContainer) {
+                            Text(label, Modifier.padding(horizontal = 7.dp, vertical = 3.dp), style = MaterialTheme.typography.labelSmall, color = colors.onSecondaryContainer)
+                        }
+                    }
+                    if (item.count > 1) Text("${item.count} ${strings.messages}", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                }
+            }
+            if (item.unread) {
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.size(9.dp).clip(CircleShape).background(colors.primary))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThreadScreen(
+    messages: List<InboxSms>,
+    strings: UiStrings,
+    onReply: () -> Unit,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier.fillMaxSize()) {
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(messages, key = { it.id }) { sms ->
+                val sent = sms.type == Telephony.Sms.MESSAGE_TYPE_SENT
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = if (sent) Arrangement.End else Arrangement.Start) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (sent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.widthIn(max = 320.dp)
+                    ) {
+                        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(sms.body, style = MaterialTheme.typography.bodyLarge)
+                            Text(formatSmsDate(sms.receivedAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+        Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(strings.replyHint, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FilledTonalButton(onClick = onReply) { Text(strings.reply) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComposeScreen(
+    strings: UiStrings,
+    initialRecipients: List<String>,
+    onCancel: () -> Unit,
+    onSent: (List<String>, String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var recipientInput by remember { mutableStateOf("") }
+    var selectedRecipients by remember { mutableStateOf(initialRecipients.toSet()) }
+    var body by remember { mutableStateOf("") }
+    var contactQuery by remember { mutableStateOf("") }
+    var contacts by remember { mutableStateOf(emptyList<ContactEntry>()) }
+    var showContacts by remember { mutableStateOf(false) }
+    var sending by remember { mutableStateOf(false) }
+
+    fun loadContacts() {
+        if (context.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return
+        contacts = readPhoneContacts(context.contentResolver)
+    }
+
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) loadContacts() else Toast.makeText(context, strings.contactsPermission, Toast.LENGTH_LONG).show()
+    }
+    val smsPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) sendSmsNow(context, selectedRecipients.toList(), body, strings, onSent)
+        else Toast.makeText(context, strings.smsPermission, Toast.LENGTH_LONG).show()
+    }
+
+    val matchingContacts = remember(contacts, contactQuery) {
+        contacts.filter { it.name.contains(contactQuery, true) || it.number.contains(contactQuery, true) }.take(250)
+    }
+
+    Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(strings.to, style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = {
+                        showContacts = true
+                        if (context.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) loadContacts()
+                        else contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                    }) {
+                        Icon(Icons.Default.Contacts, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(strings.chooseContacts)
+                    }
+                }
+                OutlinedTextField(
+                    value = recipientInput,
+                    onValueChange = { recipientInput = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(strings.numberOrRecipient) },
+                    placeholder = { Text(strings.recipientHint) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    trailingIcon = {
+                        TextButton(onClick = {
+                            val values = recipientInput.split(',', ';', '،').map { it.trim() }.filter { it.isNotBlank() }
+                            selectedRecipients = selectedRecipients + values
+                            recipientInput = ""
+                        }, enabled = recipientInput.isNotBlank()) { Text(strings.add) }
+                    }
+                )
+                if (selectedRecipients.isNotEmpty()) {
+                    Text(strings.selectedRecipients + " (${selectedRecipients.size})", style = MaterialTheme.typography.labelLarge)
+                    selectedRecipients.toList().forEach { number ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(number, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            IconButton(onClick = { selectedRecipients = selectedRecipients - number }) {
+                                Icon(Icons.Default.Close, contentDescription = strings.remove)
                             }
                         }
                     }
+                    if (selectedRecipients.size > 1) {
+                        Text(strings.groupSmsHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
+            }
+        }
+        OutlinedTextField(
+            value = body,
+            onValueChange = { body = it },
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            label = { Text(strings.message) },
+            placeholder = { Text(strings.messageHint) },
+            shape = RoundedCornerShape(22.dp),
+            minLines = 5
+        )
+        Button(
+            onClick = {
+                if (selectedRecipients.isEmpty() || body.isBlank()) {
+                    Toast.makeText(context, strings.completeMessage, Toast.LENGTH_SHORT).show()
+                } else if (context.checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED) {
+                    sending = true
+                    sendSmsNow(context, selectedRecipients.toList(), body, strings) { recipients, text ->
+                        sending = false
+                        onSent(recipients, text)
+                    }
+                } else smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+            },
+            modifier = Modifier.fillMaxWidth().height(54.dp),
+            enabled = !sending
+        ) {
+            Icon(Icons.Default.Send, null)
+            Spacer(Modifier.width(8.dp))
+            Text(if (sending) strings.sending else strings.send)
+        }
+    }
 
-                Text("قرنطینه و بازیابی", style = MaterialTheme.typography.titleLarge)
-                Text("پیام‌های مسدودشده به‌جای حذف، تا سقف ۱۰۰ مورد به‌صورت محلی نگهداری می‌شوند.",
-                    style = MaterialTheme.typography.bodySmall)
-                if (quarantine.isEmpty()) Text("قرنطینه خالی است", style = MaterialTheme.typography.bodySmall)
-                quarantine.forEach { sms ->
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(sms.sender, style = MaterialTheme.typography.titleSmall)
-                            Text(sms.body, style = MaterialTheme.typography.bodyMedium)
-                            Text(sms.reason, style = MaterialTheme.typography.bodySmall)
-                            Row {
-                                TextButton(onClick = {
-                                    if (SmsInboxRepository.insert(context, sms.sender, sms.body, sms.receivedAt)) {
-                                        QuarantineStore.remove(context, sms.id)
-                                        refreshMessages()
-                                    } else {
-                                        Toast.makeText(context, "برای بازیابی باید SMSentry برنامه پیامک پیش‌فرض باشد.", Toast.LENGTH_LONG).show()
-                                    }
-                                }) { Text("بازیابی به صندوق") }
-                                TextButton(onClick = {
-                                    QuarantineStore.remove(context, sms.id)
-                                    refreshMessages()
-                                }) { Text("حذف") }
+    if (showContacts) {
+        Dialog(onDismissRequest = { showContacts = false }) {
+            Surface(shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp)) {
+                Column(Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(strings.chooseContacts, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                        TextButton(onClick = { showContacts = false }) { Text(strings.done) }
+                    }
+                    OutlinedTextField(
+                        value = contactQuery,
+                        onValueChange = { contactQuery = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = { Text(strings.searchContacts) },
+                        leadingIcon = { Icon(Icons.Default.Search, null) }
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        TextButton(onClick = { selectedRecipients = selectedRecipients + matchingContacts.map { it.number } }) { Text(strings.selectAll) }
+                        TextButton(onClick = { selectedRecipients = emptySet() }) { Text(strings.clearSelection) }
+                    }
+                    LazyColumn {
+                        items(matchingContacts, key = { it.number }) { contact ->
+                            val checked = contact.number in selectedRecipients
+                            Row(
+                                Modifier.fillMaxWidth().clickable {
+                                    selectedRecipients = if (checked) selectedRecipients - contact.number else selectedRecipients + contact.number
+                                }.padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(checked, onCheckedChange = {
+                                    selectedRecipients = if (it) selectedRecipients + contact.number else selectedRecipients - contact.number
+                                })
+                                Column(Modifier.weight(1f)) {
+                                    Text(contact.name, fontWeight = FontWeight.SemiBold)
+                                    Text(contact.number, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }
@@ -204,8 +751,207 @@ private fun SMSentryHome(isDefaultSmsApp: Boolean) {
     }
 }
 
+private fun sendSmsNow(
+    context: Context,
+    recipients: List<String>,
+    body: String,
+    strings: UiStrings,
+    onSent: (List<String>, String) -> Unit
+) {
+    if (recipients.isEmpty() || body.isBlank()) return
+    try {
+        val manager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            context.getSystemService(SmsManager::class.java) ?: SmsManager.getDefault()
+        } else {
+            @Suppress("DEPRECATION")
+            SmsManager.getDefault()
+        }
+        val parts = manager.divideMessage(body)
+        recipients.forEach { number ->
+            if (parts.size > 1) manager.sendMultipartTextMessage(number, null, parts, null, null)
+            else manager.sendTextMessage(number, null, body, null, null)
+        }
+        onSent(recipients, body)
+        Toast.makeText(context, strings.smsSubmitted, Toast.LENGTH_LONG).show()
+    } catch (error: Exception) {
+        Toast.makeText(context, "${strings.sendFailed}: ${error.message ?: ""}", Toast.LENGTH_LONG).show()
+    }
+}
+
+private fun readPhoneContacts(resolver: ContentResolver): List<ContactEntry> {
+    val result = linkedMapOf<String, ContactEntry>()
+    val projection = arrayOf(
+        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+        ContactsContract.CommonDataKinds.Phone.NUMBER
+    )
+    return try {
+        resolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            projection, null, null,
+            "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+        )?.use { cursor ->
+            val nameIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+            val numberIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+            while (cursor.moveToNext()) {
+                val name = cursor.getString(nameIndex).orEmpty()
+                val number = cursor.getString(numberIndex).orEmpty().trim()
+                if (number.isNotBlank()) result.putIfAbsent(number, ContactEntry(name.ifBlank { number }, number))
+            }
+            result.values.toList()
+        } ?: emptyList()
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
 @Composable
-private fun RuleSection(
+private fun SettingsScreen(
+    strings: UiStrings,
+    themeMode: SmsThemeMode,
+    onTheme: (SmsThemeMode) -> Unit,
+    language: String,
+    onLanguage: (String) -> Unit,
+    fontChoice: SmsFontChoice,
+    onFont: (SmsFontChoice) -> Unit,
+    autoCopy: Boolean,
+    onAutoCopy: (Boolean) -> Unit,
+    onReapply: () -> Unit,
+    reapplyBusy: Boolean,
+    reapplySummary: String,
+    quarantine: List<QuarantinedSms>,
+    onRestore: (QuarantinedSms) -> Unit,
+    onRemoveQuarantine: (QuarantinedSms) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var blockedWords by remember { mutableStateOf(SmsRuleStore.rules(context).blockedKeywords) }
+    var allowedWords by remember { mutableStateOf(SmsRuleStore.rules(context).allowedKeywords) }
+    var blockedSenders by remember { mutableStateOf(SmsRuleStore.rules(context).blockedSenders) }
+    var allowedSenders by remember { mutableStateOf(SmsRuleStore.rules(context).allowedSenders) }
+
+    LazyColumn(
+        modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            SettingsGroup(strings.appearance) {
+                ChoiceRow(strings.theme, themeMode.name, SmsThemeMode.values().map { it.name to themeLabel(it, strings) }, { value ->
+                    onTheme(SmsThemeMode.valueOf(value))
+                })
+                ChoiceRow(strings.language, language, listOf("fa" to "فارسی", "en" to "English"), onLanguage)
+                ChoiceRow(strings.font, fontChoice.name, SmsFontChoice.values().map { it.name to fontLabel(it, strings) }, { onFont(SmsFontChoice.valueOf(it)) })
+            }
+        }
+        item {
+            SettingsGroup(strings.otpSettings) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(strings.autoCopyOtp, fontWeight = FontWeight.SemiBold)
+                        Text(strings.otpPrivacy, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(autoCopy, onAutoCopy)
+                }
+            }
+        }
+        item {
+            SettingsGroup(strings.filters) {
+                RuleEditor(strings.blockedWords, strings.wordHint, blockedWords,
+                    onAdd = { blockedWords = blockedWords + it; SmsRuleStore.update(context, "block_keywords", blockedWords) },
+                    onRemove = { blockedWords = blockedWords - it; SmsRuleStore.update(context, "block_keywords", blockedWords) })
+                HorizontalDivider()
+                RuleEditor(strings.allowedWords, strings.wordHint, allowedWords,
+                    onAdd = { allowedWords = allowedWords + it; SmsRuleStore.update(context, "allow_keywords", allowedWords) },
+                    onRemove = { allowedWords = allowedWords - it; SmsRuleStore.update(context, "allow_keywords", allowedWords) })
+                HorizontalDivider()
+                RuleEditor(strings.blockedSenders, strings.senderHint, blockedSenders,
+                    onAdd = { blockedSenders = blockedSenders + it; SmsRuleStore.update(context, "blocked_senders", blockedSenders) },
+                    onRemove = { blockedSenders = blockedSenders - it; SmsRuleStore.update(context, "blocked_senders", blockedSenders) })
+                HorizontalDivider()
+                RuleEditor(strings.allowedSenders, strings.senderHint, allowedSenders,
+                    onAdd = { allowedSenders = allowedSenders + it; SmsRuleStore.update(context, "allowed_senders", allowedSenders) },
+                    onRemove = { allowedSenders = allowedSenders - it; SmsRuleStore.update(context, "allowed_senders", allowedSenders) })
+            }
+        }
+        item {
+            SettingsGroup(strings.applyToExisting) {
+                Text(strings.applyExistingHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(onClick = onReapply, modifier = Modifier.fillMaxWidth(), enabled = !reapplyBusy) {
+                    if (reapplyBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Default.Check, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (reapplyBusy) strings.working else strings.applyNow)
+                }
+                if (reapplySummary.isNotBlank()) Text(reapplySummary, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        item {
+            SettingsGroup("${strings.quarantine} (${quarantine.size})") {
+                if (quarantine.isEmpty()) Text(strings.quarantineEmpty, style = MaterialTheme.typography.bodySmall)
+                quarantine.take(30).forEach { item ->
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(item.sender, fontWeight = FontWeight.SemiBold)
+                        Text(item.body, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                        Row {
+                            TextButton(onClick = { onRestore(item) }) { Text(strings.restore) }
+                            TextButton(onClick = { onRemoveQuarantine(item) }) { Text(strings.delete) }
+                        }
+                    }
+                    HorizontalDivider()
+                }
+            }
+        }
+        item {
+            Text(
+                strings.localPrivacy,
+                Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f))) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun ChoiceRow(
+    title: String,
+    current: String,
+    options: List<Pair<String, String>>,
+    onChoose: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f))
+        Box {
+            TextButton(onClick = { expanded = true }) {
+                Text(options.firstOrNull { it.first == current }?.second ?: current)
+                Icon(Icons.Default.Menu, null, modifier = Modifier.size(18.dp))
+            }
+            DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                options.forEach { (value, label) ->
+                    DropdownMenuItem(
+                        text = { Text(label) },
+                        leadingIcon = if (value == current) ({ Icon(Icons.Default.Check, null) }) else null,
+                        onClick = { onChoose(value); expanded = false }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RuleEditor(
     title: String,
     placeholder: String,
     items: Set<String>,
@@ -213,34 +959,164 @@ private fun RuleSection(
     onRemove: (String) -> Unit
 ) {
     var input by remember { mutableStateOf("") }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, fontWeight = FontWeight.SemiBold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                placeholder = { Text(placeholder) },
+                shape = RoundedCornerShape(14.dp)
+            )
+            IconButton(onClick = {
+                val value = input.trim()
+                if (value.isNotEmpty()) { onAdd(value); input = "" }
+            }, enabled = input.trim().isNotEmpty()) { Icon(Icons.Default.Add, contentDescription = null) }
+        }
+        items.sorted().forEach { item ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                BasicTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    modifier = Modifier.weight(1f),
-                    decorationBox = { inner ->
-                        if (input.isEmpty()) Text(placeholder, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        inner()
-                    }
-                )
-                Button(onClick = {
-                    val value = input.trim()
-                    if (value.isNotEmpty()) {
-                        onAdd(value)
-                        input = ""
-                    }
-                }, enabled = input.trim().isNotEmpty()) { Text("افزودن") }
+                Text(item, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                IconButton(onClick = { onRemove(item) }) { Icon(Icons.Default.Close, contentDescription = null) }
             }
-            items.sorted().forEach { item ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(item, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    TextButton(onClick = { onRemove(item) }) { Text("حذف") }
-                }
-            }
-            if (items.isEmpty()) Text("هنوز موردی ثبت نشده", style = MaterialTheme.typography.bodySmall)
         }
     }
+}
+
+private fun smsColorScheme(mode: SmsThemeMode): ColorScheme = when (mode) {
+    SmsThemeMode.LIGHT -> lightColorScheme(
+        primary = Color(0xFF176B58), onPrimary = Color.White,
+        secondary = Color(0xFF526B63), background = Color(0xFFF5F7F6),
+        surface = Color(0xFFFFFFFF), surfaceVariant = Color(0xFFE7EEEA),
+        primaryContainer = Color(0xFFD4F2E6), onPrimaryContainer = Color(0xFF073D30)
+    )
+    SmsThemeMode.BLACK -> darkColorScheme(
+        primary = Color(0xFF73D9BA), onPrimary = Color(0xFF00382B),
+        secondary = Color(0xFFB5CCC3), background = Color(0xFF000000),
+        surface = Color(0xFF101010), surfaceVariant = Color(0xFF242424),
+        primaryContainer = Color(0xFF164C3E), onPrimaryContainer = Color(0xFFC9F7E7)
+    )
+    SmsThemeMode.NAVY -> darkColorScheme(
+        primary = Color(0xFF82B7FF), onPrimary = Color(0xFF002E60),
+        secondary = Color(0xFFB7C8E4), background = Color(0xFF0A1424),
+        surface = Color(0xFF111F33), surfaceVariant = Color(0xFF23334A),
+        primaryContainer = Color(0xFF173B65), onPrimaryContainer = Color(0xFFD6E7FF)
+    )
+    SmsThemeMode.GLASS -> darkColorScheme(
+        primary = Color(0xFF8DC5FF), onPrimary = Color(0xFF002E60),
+        secondary = Color(0xFFB8CDE8), background = Color(0xFF07152A),
+        surface = Color(0xB8203553), surfaceVariant = Color(0xAA253B5B),
+        primaryContainer = Color(0xFF20466F), onPrimaryContainer = Color(0xFFE0EEFF)
+    )
+}
+
+private fun selectedFont(choice: SmsFontChoice): FontFamily = when (choice) {
+    SmsFontChoice.SYSTEM -> FontFamily.SansSerif
+    SmsFontChoice.VAZIRMATN, SmsFontChoice.SHABNAM, SmsFontChoice.SAHEL, SmsFontChoice.ESTEDAD -> FontFamily.SansSerif
+}
+
+private fun themeLabel(mode: SmsThemeMode, s: UiStrings) = when (mode) {
+    SmsThemeMode.LIGHT -> s.themeLight
+    SmsThemeMode.BLACK -> s.themeBlack
+    SmsThemeMode.NAVY -> s.themeNavy
+    SmsThemeMode.GLASS -> s.themeGlass
+}
+
+private fun fontLabel(font: SmsFontChoice, s: UiStrings) = when (font) {
+    SmsFontChoice.SYSTEM -> s.fontSystem
+    SmsFontChoice.VAZIRMATN -> "Vazirmatn"
+    SmsFontChoice.SHABNAM -> "Shabnam"
+    SmsFontChoice.SAHEL -> "Sahel"
+    SmsFontChoice.ESTEDAD -> "Estedad"
+}
+
+private fun formatSmsDate(time: Long): String {
+    val date = Date(time)
+    val now = Date()
+    val sameDay = android.text.format.DateUtils.isToday(time)
+    return if (sameDay) DateFormat.getTimeInstance(DateFormat.SHORT).format(date)
+    else DateFormat.getDateInstance(DateFormat.SHORT).format(date)
+}
+
+private class UiStrings(val fa: Boolean) {
+    val appTitle get() = if (fa) "SMSentry" else "SMSentry"
+    val settings get() = if (fa) "تنظیمات" else "Settings"
+    val conversation get() = if (fa) "گفتگو" else "Conversation"
+    val newMessage get() = if (fa) "پیام جدید" else "New message"
+    val search get() = if (fa) "جست‌وجو" else "Search"
+    val more get() = if (fa) "بیشتر" else "More"
+    val refresh get() = if (fa) "بروزرسانی" else "Refresh"
+    val back get() = if (fa) "بازگشت" else "Back"
+    val clear get() = if (fa) "پاک کردن" else "Clear"
+    val searchSenderOrMessage get() = if (fa) "جست‌وجوی نام، شماره یا متن پیام" else "Search name, number or message"
+    val all get() = if (fa) "همه" else "All"
+    val personal get() = if (fa) "شخصی" else "Personal"
+    val promotions get() = if (fa) "تبلیغاتی" else "Promos"
+    val protected get() = if (fa) "محافظت‌شده" else "Protected"
+    val emptyInbox get() = if (fa) "صندوق پیامک خالی است" else "Your inbox is empty"
+    val emptyInboxHint get() = if (fa) "پیام‌های دریافتی اینجا نمایش داده می‌شوند" else "Incoming messages will appear here"
+    val noMessageText get() = if (fa) "پیام متنی ندارد" else "No text message"
+    val messages get() = if (fa) "پیام" else "messages"
+    val promotion get() = if (fa) "تبلیغاتی" else "Promotion"
+    val protectedLabel get() = if (fa) "محافظت‌شده" else "Protected"
+    val setDefaultSms get() = if (fa) "SMSentry را برنامه پیامک پیش‌فرض کن" else "Set SMSentry as default SMS app"
+    val defaultSmsNeededForFiltering get() = if (fa) "برای فیلتر واقعی پیامک و صندوق کامل لازم است" else "Required for SMS filtering and full inbox"
+    val defaultSmsTitle get() = if (fa) "تغییر برنامه پیامک" else "Change default SMS app"
+    val defaultSmsWarning get() = if (fa) "SMSentry برای فیلتر پیامک باید برنامه پیش‌فرض شود. پشتیبانی کامل MMS هنوز در حال توسعه است؛ اگر MMS مهم است فعلاً برنامه قبلی را نگه دار." else "SMSentry must be the default app to filter SMS. Full MMS support is still in development; keep your previous app if MMS matters."
+    val continueText get() = if (fa) "ادامه" else "Continue"
+    val cancel get() = if (fa) "انصراف" else "Cancel"
+    val defaultNeeded get() = if (fa) "ابتدا SMSentry را برنامه پیامک پیش‌فرض کن." else "Set SMSentry as the default SMS app first."
+    val contactsPermission get() = if (fa) "برای انتخاب مخاطبان، مجوز مخاطبان لازم است." else "Contacts permission is required to pick recipients."
+    val smsPermission get() = if (fa) "مجوز ارسال پیامک داده نشد." else "SMS permission was denied."
+    val appearance get() = if (fa) "ظاهر و شخصی‌سازی" else "Appearance"
+    val theme get() = if (fa) "پوسته" else "Theme"
+    val language get() = if (fa) "زبان برنامه" else "App language"
+    val font get() = if (fa) "فونت" else "Font"
+    val themeLight get() = if (fa) "سفید" else "Light"
+    val themeBlack get() = if (fa) "مشکی" else "Black"
+    val themeNavy get() = if (fa) "سرمه‌ای" else "Navy"
+    val themeGlass get() = if (fa) "شیشه‌ای سرمه‌ای" else "Glass navy"
+    val fontSystem get() = if (fa) "فونت سیستم" else "System font"
+    val otpSettings get() = if (fa) "رمز یکبارمصرف" else "One-time passwords"
+    val autoCopyOtp get() = if (fa) "کپی خودکار رمز" else "Auto-copy OTP"
+    val otpPrivacy get() = if (fa) "کپی رمز فقط با فعال‌سازی شما؛ پردازش محلی" else "Copies only when enabled; processed locally"
+    val filters get() = if (fa) "فیلتر و قوانین" else "Filters and rules"
+    val blockedWords get() = if (fa) "واژه‌ها و عبارت‌های مسدود" else "Blocked words and phrases"
+    val allowedWords get() = if (fa) "واژه‌های مجاز" else "Allowed words"
+    val blockedSenders get() = if (fa) "شماره‌ها و سرشماره‌های مسدود" else "Blocked numbers and short codes"
+    val allowedSenders get() = if (fa) "فرستنده‌های مجاز" else "Allowed senders"
+    val wordHint get() = if (fa) "واژه یا عبارت" else "Word or phrase"
+    val senderHint get() = if (fa) "شماره یا سرشماره" else "Number or short code"
+    val applyToExisting get() = if (fa) "اعمال قوانین روی پیام‌های قبلی" else "Apply rules to existing messages"
+    val applyExistingHint get() = if (fa) "پیام‌های صندوق دوباره بررسی می‌شوند؛ موارد مسدود ابتدا در قرنطینه ذخیره و سپس از صندوق خارج می‌شوند." else "Inbox messages are rechecked; blocked messages are quarantined before removal from inbox."
+    val applyNow get() = if (fa) "اجرای دوباره فیلترها" else "Reapply filters"
+    val working get() = if (fa) "در حال بررسی…" else "Checking…"
+    val quarantine get() = if (fa) "قرنطینه" else "Quarantine"
+    val quarantineEmpty get() = if (fa) "قرنطینه خالی است" else "Quarantine is empty"
+    val restore get() = if (fa) "بازیابی" else "Restore"
+    val delete get() = if (fa) "حذف" else "Delete"
+    val localPrivacy get() = if (fa) "پیام‌ها و قوانین روی دستگاه پردازش می‌شوند؛ SMSentry محتوای پیامک را به سرور ارسال نمی‌کند." else "Messages and rules are processed on-device. SMSentry does not upload SMS content."
+    val restoreNeedsDefault get() = if (fa) "برای بازیابی، SMSentry باید برنامه پیامک پیش‌فرض باشد." else "SMSentry must be the default SMS app to restore."
+    val replyHint get() = if (fa) "برای پاسخ، پیام جدید بنویس" else "Write a new reply"
+    val reply get() = if (fa) "پاسخ" else "Reply"
+    val to get() = if (fa) "گیرنده" else "To"
+    val chooseContacts get() = if (fa) "انتخاب مخاطب" else "Choose contacts"
+    val numberOrRecipient get() = if (fa) "شماره یا مخاطب" else "Number or recipient"
+    val recipientHint get() = if (fa) "شماره را وارد کن یا چند شماره با ویرگول جدا کن" else "Enter a number or comma-separated recipients"
+    val add get() = if (fa) "افزودن" else "Add"
+    val selectedRecipients get() = if (fa) "گیرندگان انتخاب‌شده" else "Selected recipients"
+    val groupSmsHint get() = if (fa) "این پیام برای چند گیرنده ارسال می‌شود (پیام گروهی)" else "This SMS will be sent to multiple recipients"
+    val message get() = if (fa) "متن پیام" else "Message"
+    val messageHint get() = if (fa) "پیامت را بنویس…" else "Write your message…"
+    val remove get() = if (fa) "حذف" else "Remove"
+    val sending get() = if (fa) "در حال ارسال…" else "Sending…"
+    val send get() = if (fa) "ارسال پیامک" else "Send SMS"
+    val done get() = if (fa) "انجام شد" else "Done"
+    val searchContacts get() = if (fa) "جست‌وجوی مخاطب" else "Search contacts"
+    val selectAll get() = if (fa) "انتخاب همه" else "Select all"
+    val clearSelection get() = if (fa) "پاک‌کردن انتخاب" else "Clear selection"
+    val completeMessage get() = if (fa) "گیرنده و متن پیام را وارد کن." else "Enter recipient and message."
+    val smsSubmitted get() = if (fa) "درخواست ارسال به سیستم واگذار شد؛ وضعیت نهایی به اپراتور بستگی دارد." else "SMS send request submitted; final delivery depends on carrier."
+    val sendFailed get() = if (fa) "ارسال ناموفق" else "Send failed"
 }
