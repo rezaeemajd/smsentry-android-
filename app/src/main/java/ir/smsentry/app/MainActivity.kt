@@ -237,7 +237,7 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
         scope.launch {
             val result = withContext(Dispatchers.IO) { SmsInboxRepository.reapplyRules(context) }
             refresh()
-            reapplySummary = "${result.message} • ${if (fa) "قرنطینه: ${result.movedToQuarantine}، خطا: ${result.failed}، باقی‌مانده به‌علت پر بودن قرنطینه: ${result.skippedCapacity}" else "Quarantined: ${result.movedToQuarantine}, failed: ${result.failed}, skipped because quarantine is full: ${result.skippedCapacity}"}"
+            reapplySummary = "${if (fa) result.message else strings.reapplyComplete} • ${if (fa) "قرنطینه: ${result.movedToQuarantine}، خطا: ${result.failed}، باقی‌مانده به‌علت پر بودن قرنطینه: ${result.skippedCapacity}" else "Quarantined: ${result.movedToQuarantine}, failed: ${result.failed}, skipped because quarantine is full: ${result.skippedCapacity}"}"
             reapplyBusy = false
         }
     }
