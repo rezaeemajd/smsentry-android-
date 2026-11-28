@@ -53,8 +53,7 @@ object SmsRuleEngine {
         val normalizedRule = normalize(rule).filter { it.isLetterOrDigit() || it == '+' }
         if (normalizedSender.isBlank() || normalizedRule.isBlank()) return false
         if (normalizedSender == normalizedRule) return true
-        // Short numeric sender IDs can be prefixes; ordinary phone numbers must match exactly.
-        return normalizedRule.all(Char::isDigit) &&
+        return normalizedRule.all { it.isDigit() } &&
             normalizedRule.length in 3..6 &&
             normalizedSender.startsWith(normalizedRule)
     }
@@ -67,7 +66,6 @@ object SmsRuleEngine {
         rules.allowedKeywords.map(::normalize).firstOrNull { it.isNotBlank() && normalizedBody.contains(it) }
             ?.let { return SmsRuleResult(MessageDecision.ALLOW, "پیام شامل واژه مجاز است", it) }
 
-        // Conservative protection: likely OTP and financial messages are never auto-blocked.
         if (otpContext.containsMatchIn(normalizedBody)) {
             return SmsRuleResult(MessageDecision.PROTECT, "احتمالاً پیام رمز یا تأیید هویت است")
         }
