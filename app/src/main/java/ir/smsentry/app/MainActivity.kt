@@ -30,6 +30,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -1032,27 +1033,62 @@ private fun ComposeScreen(
             shape = RoundedCornerShape(22.dp),
             minLines = 5
         )
-        Button(
-            onClick = {
-                if (selectedRecipients.isEmpty() || body.isBlank()) {
-                    Toast.makeText(context, strings.completeMessage, Toast.LENGTH_SHORT).show()
-                } else if (context.checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED) {
-                    sending = true
-                    sendSmsNow(context, selectedRecipients.toList(), body, strings) { recipients, text ->
-                        onSent(recipients, text)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                val simLabel = selectedSim?.label ?: strings.defaultSim
+                Surface(
+                    onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                            context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED
+                        ) phoneStatePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
+                        else { refreshSimOptions(); simMenuExpanded = true }
+                    },
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.height(54.dp).animateContentSize()
+                ) {
+                    Row(Modifier.padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Icon(Icons.Default.SimCard, contentDescription = strings.chooseSim, modifier = Modifier.size(20.dp))
+                        Column(verticalArrangement = Arrangement.Center) {
+                            Text(strings.simForSend, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            Text(simLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        Icon(Icons.Default.ExpandMore, null, modifier = Modifier.size(18.dp).rotate(simArrowRotation))
                     }
-                    sending = false
-                } else {
-                    sending = true
-                    smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
                 }
-            },
-            modifier = Modifier.fillMaxWidth().height(54.dp),
-            enabled = !sending
-        ) {
-            Icon(Icons.Default.Send, null)
-            Spacer(Modifier.width(8.dp))
-            Text(if (sending) strings.sending else strings.send)
+                DropdownMenu(expanded = simMenuExpanded, onDismissRequest = { simMenuExpanded = false }) {
+                    simOptions.forEach { sim ->
+                        DropdownMenuItem(
+                            text = { Column { Text(sim.label, fontWeight = FontWeight.SemiBold); Text(strings.simSlot(sim.slotIndex + 1), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } },
+                            leadingIcon = { Icon(Icons.Default.SimCard, null) },
+                            trailingIcon = { if (sim.subscriptionId == selectedSubscriptionId) Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.primary) },
+                            onClick = { selectedSubscriptionId = sim.subscriptionId; simMenuExpanded = false }
+                        )
+                    }
+                    if (simOptions.isEmpty()) DropdownMenuItem(text = { Text(strings.defaultSim) }, onClick = { selectedSubscriptionId = defaultSmsSubscriptionId(); simMenuExpanded = false })
+                }
+            }
+            Button(
+                onClick = {
+                    if (selectedRecipients.isEmpty() || body.isBlank()) {
+                        Toast.makeText(context, strings.completeMessage, Toast.LENGTH_SHORT).show()
+                    } else if (context.checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED) {
+                        sending = true
+                        sendSmsNow(context, selectedRecipients.toList(), body, strings, selectedSubscriptionId) { recipients, text -> onSent(recipients, text) }
+                        sending = false
+                    } else {
+                        sending = true
+                        smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+                    }
+                },
+                modifier = Modifier.weight(1f).height(54.dp),
+                enabled = !sending
+            ) {
+                Icon(Icons.Default.Send, null)
+                Spacer(Modifier.width(8.dp))
+                Text(if (sending) strings.sending else strings.send)
+            }
         }
     }
 
