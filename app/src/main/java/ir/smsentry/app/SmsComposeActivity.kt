@@ -2,7 +2,6 @@ package ir.smsentry.app
 
 import android.Manifest
 import android.app.Activity
-import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -47,7 +46,7 @@ private fun ComposeSmsScreen() {
         }
         try {
             val manager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                context.getSystemService(SmsManager::class.java)
+                context.getSystemService(SmsManager::class.java) ?: SmsManager.getDefault()
             } else {
                 @Suppress("DEPRECATION")
                 SmsManager.getDefault()
