@@ -1,69 +1,102 @@
 # SMSentry Android
 
-**SMSentry** is a Persian-first Android SMS inbox and offline filtering app built with Kotlin and Jetpack Compose.
+**SMSentry** is a Persian-first, privacy-oriented Android SMS application built with Kotlin and Jetpack Compose. It provides a conversation inbox, local message rules, a recoverable quarantine, OTP utilities, and SMS/MMS composition.
 
-## وضعیت پروژه | Project status
+**Developer / توسعه‌دهنده:** Amir Majd (امیر مجد)  
+**Repository / مخزن:** https://github.com/rezaeemajd/smsentry-android-  
+**Package:** `ir.smsentry.app`  
+**Current version / نسخه:** `0.3.2` (development release)
 
-**Current baseline: 0.3.1 release candidate.** The current repository includes an SMS conversation inbox, contact-based compose, local filtering, quarantine, themes and Persian/English UI. The advanced features tracked in [Roadmap issue #1](https://github.com/rezaeemajd/smsentry-android-/issues/1) are still under implementation and must not be treated as shipped.
+---
 
-### قابلیت‌های فعلی | Current features
-- صندوق پیامک گفتگو محور بر پایهٔ Android SMS Provider
-- جست‌وجو در شماره، فرستنده و پیش‌نمایش پیام
-- نمایش پیام‌های ورودی و خروجی و پاسخ در گفتگو
-- نوشتن پیام جدید، انتخاب مخاطب، چندگیرنده و پیامک گروهی
-- رابط فارسی/انگلیسی با RTL/LTR
+## فارسی
+
+### امکانات پیاده‌سازی‌شده
+- صندوق پیامک گفتگو‌محور با جست‌وجو و نمایش پیام‌های ورودی و خروجی
+- نوشتن پیام، انتخاب مخاطب، چند گیرنده و ارسال پیامک گروهی
+- انتخاب سیم‌کارت برای ارسال SMS و MMS در دستگاه‌های دو سیم‌کارتهٔ سازگار
+- رابط فارسی RTL و انگلیسی LTR
 - پوسته‌های روشن، مشکی، سرمه‌ای و سرمه‌ای شیشه‌ای
-- واردکردن فونت TTF/OTF از فایل محلی؛ فونت‌ها در مخزن قرار ندارند
-- قوانین محلی مجاز/مسدود برای شماره، سرشماره، واژه و عبارت
-- طبقه‌بندی آفلاین و محافظت heuristic از OTP و پیام‌های بانکی
-- کپی خودکار OTP با رضایت صریح کاربر
-- بررسی دوبارهٔ پیام‌های موجود و قرنطینهٔ قابل‌بازیابی (حداکثر 100 مورد)
+- واردکردن فونت TTF/OTF از فایل محلی
+- قوانین محلی برای شماره/سرشماره و واژه/عبارت‌های مجاز یا مسدود
+- طبقه‌بندی آفلاین مبتنی بر قانون و heuristic؛ محافظت احتمالی از OTP و پیام‌های بانکی
+- کپی خودکار OTP فقط با فعال‌سازی کاربر
+- قرنطینهٔ محلی قابل‌بازیابی و بررسی دوبارهٔ پیام‌های موجود
+- انتخاب و حذف گروهی گفتگوها/پیام‌ها و خروجی CSV
+- انتخاب چند فایل رسانه‌ای در MMS، پیش‌نمایش تصویر و بازکردن فایل‌های صوتی/ویدئویی/پیوست‌ها
 
-## محدودیت‌ها و ایمنی | Safety and limitations
-- برای مسیر اصلی دریافت/فیلتر و دسترسی کامل به SMS Provider، SMSentry باید برنامهٔ پیامک پیش‌فرض باشد.
-- دریافت، دانلود، رمزگشایی و ارسال کامل MMS هنوز تکمیل و روی دستگاه واقعی تأیید نشده است. تا آن زمان اگر MMS مهم است، برنامهٔ پیامک قبلی را پیش‌فرض نگه دارید.
-- فیلترها محلی و مبتنی بر قانون/heuristic هستند؛ تشخیص اسپم قطعی نیست. قبل از حذف دائمی قرنطینه را بررسی کنید.
-- پیام‌هایی که به دلیل پر بودن قرنطینه نمی‌توان امن ذخیره کرد، نباید از صندوق حذف شوند.
-- محتوای پیام، مخاطب، قوانین و قرنطینه به سرور ارسال نمی‌شود. برنامه فعلاً مجوز INTERNET ندارد.
-- هشدار Play Protect باید بر اساس علت واقعی و بررسی امضا/مجوزها رسیدگی شود؛ هرگز از کاربر نخواهید حفاظت امنیتی را خاموش یا هشدار را دور بزند.
+### نکات مهم
+- برای دریافت و مدیریت کامل صندوق پیامک، SMSentry باید به‌عنوان برنامهٔ پیامک پیش‌فرض انتخاب شود.
+- دریافت/ارسال MMS وابسته به نسخهٔ Android، سیم‌کارت، تنظیمات APN، اپراتور و سازگاری دستگاه است. قابلیت MMS در حال توسعه است و هنوز در همهٔ دستگاه‌ها و اپراتورها تأیید نشده؛ برای پیام‌های مهم، برنامهٔ پیامک قبلی را تا زمان تست نگه دارید.
+- درخواست ارسال SMS/MMS با ثبت درخواست در سیستم یکسان با تأیید تحویل به گیرنده نیست؛ وضعیت نهایی را اپراتور تعیین می‌کند.
+- فیلترها قطعی نیستند؛ قبل از حذف دائمی قرنطینه را بررسی کنید.
+- محتوای پیام و قوانین برای طبقه‌بندی به سرور ارسال نمی‌شود. فونت سفارشی و قرنطینه در فضای خصوصی برنامه نگهداری می‌شوند.
+- این پروژه جایگزین توصیه‌های امنیتی Android/Play Protect نیست؛ هیچ حفاظتی را برای نصب برنامه خاموش نکنید.
 
-## Build debug
+## English
+
+### Implemented features
+- Conversation-based SMS inbox with search and incoming/outgoing message display
+- Compose SMS, contact picker, multiple recipients and group SMS
+- SIM selection for SMS and MMS on compatible dual-SIM devices
+- Persian RTL and English LTR interface
+- Light, black, navy and glass-navy themes
+- Local TTF/OTF font import
+- On-device allow/block rules for senders, short codes, words and phrases
+- Offline rule/heuristic classification with OTP and banking-message safeguards
+- OTP auto-copy only when explicitly enabled
+- Recoverable local quarantine and inbox rule recheck
+- Bulk conversation/message selection, deletion and CSV export
+- Multi-file MMS composition, image previews and external opening of audio/video/other attachments
+
+### Important limitations
+- SMSentry must be selected as the default SMS app for full inbox and SMS-provider handling.
+- MMS behavior depends on Android version, SIM, APN, carrier and device implementation. MMS is under active development and has not been validated across all carriers/devices. Keep your previous SMS app available until you have tested MMS.
+- Submitting an SMS/MMS request is not proof of delivery; delivery status is controlled by the carrier.
+- Filtering is heuristic and may produce false positives/negatives. Review quarantine before permanent deletion.
+- Message content and filtering rules are not uploaded for classification. Custom fonts and quarantine data are stored in app-private storage.
+- SMSentry does not replace Android/Play Protect security checks. Do not disable security protections to install it.
+
+---
+
+## Build / ساخت
+
 Requirements: JDK 17, Gradle 8.9, Android SDK Platform 35.
+
+Debug build and unit tests:
 
 ```bash
 gradle assembleDebug testDebugUnitTest
 ```
 
-Debug APK is produced at `app/build/outputs/apk/debug/app-debug.apk` and uploaded as a CI artifact.
+Output: `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions uploads the debug APK as a temporary workflow artifact.
 
-## Signed release | انتشار نسخهٔ امضاشده
-The repository workflow supports an optimized, signed release APK and publishing it to GitHub Releases when a `v*` tag is pushed. The private signing keystore is intentionally **not** committed to this public repository.
+## Signed release / انتشار نسخهٔ امضاشده
 
-Configure these repository Actions secrets using your private signing kit:
+A signed, optimized release is published by GitHub Actions when a version tag matching `v*` is pushed. The signing keystore is private and must never be committed.
+
+Configure these repository Actions secrets:
 - `RELEASE_KEYSTORE_BASE64`
 - `RELEASE_KEYSTORE_PASSWORD`
 - `RELEASE_KEY_ALIAS`
 - `RELEASE_KEY_PASSWORD`
 
-Then push a version tag, for example:
+Example:
 
 ```bash
-git tag v0.3.1
-git push origin v0.3.1
+git tag v0.3.2
+git push origin v0.3.2
 ```
 
-The release workflow builds the optimized APK, verifies its signature with `apksigner`, generates a SHA-256 checksum, and attaches both files to the GitHub Release. **Never upload the keystore or passwords to the repository.** Back up the private key in multiple secure offline locations. Android app updates require the same signing certificate; losing the key prevents updates under the same package identity.
+The release job runs `assembleRelease` and `testReleaseUnitTest`, verifies the APK with `apksigner`, creates a SHA-256 checksum, and attaches both to GitHub Releases. The APK must be signed with the same private key used for previous releases to support in-place Android updates.
 
-Private signing kit is delivered separately to the repository owner. Do not share it publicly.
+**Never publish the keystore or passwords.** Back up the private signing key securely offline.
 
-## MMS and default SMS app
-The app declares SMS/MMS receiver and compose intent filters, but intent declarations alone do not constitute full MMS implementation. Full MMS requires carrier/APN-compatible retrieval, PDU parsing, media storage/display and sending support, plus physical-device validation.
-
-## حریم خصوصی | Privacy
-See [PRIVACY.md](PRIVACY.md). Android backup is disabled to avoid silently backing up private quarantine data. Custom fonts are stored in app-private storage and are not redistributed.
-
-## نقشهٔ راه | Roadmap
-Track implementation, testing and release readiness in [Issue #1](https://github.com/rezaeemajd/smsentry-android-/issues/1).
+## Project documents / مستندات
+- [Privacy notes / حریم خصوصی](PRIVACY.md)
+- [Changelog / تغییرات](CHANGELOG.md)
+- [Roadmap issue #1](https://github.com/rezaeemajd/smsentry-android-/issues/1)
 
 ## License
-MIT for project source code. Font files are not included; use fonts whose license permits installation and embedding.
+
+MIT for project source code. Font files are not bundled; only import fonts whose licenses allow your intended use.
