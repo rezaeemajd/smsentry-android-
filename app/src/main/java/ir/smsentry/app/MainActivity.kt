@@ -58,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -944,6 +945,7 @@ private fun ComposeScreen(
     var simMenuExpanded by remember { mutableStateOf(false) }
     val selectedSim = simOptions.firstOrNull { it.subscriptionId == selectedSubscriptionId }
     val simArrowRotation by androidx.compose.animation.core.animateFloatAsState(if (simMenuExpanded) 180f else 0f, label = "simArrow")
+    val simButtonScale by androidx.compose.animation.core.animateFloatAsState(if (simMenuExpanded) 1.035f else 1f, label = "simButtonScale")
 
     fun refreshSimOptions() {
         simOptions = readAvailableSims(context, strings)
@@ -1046,13 +1048,13 @@ private fun ComposeScreen(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.height(54.dp).animateContentSize()
+                    modifier = Modifier.height(54.dp).animateContentSize().scale(simButtonScale)
                 ) {
                     Row(Modifier.padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Icon(Icons.Default.SimCard, contentDescription = strings.chooseSim, modifier = Modifier.size(20.dp))
-                        Column(verticalArrangement = Arrangement.Center) {
+                        Column(Modifier.widthIn(max = 92.dp), verticalArrangement = Arrangement.Center) {
                             Text(strings.simForSend, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                            Text(simLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text(simLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Icon(Icons.Default.ExpandMore, null, modifier = Modifier.size(18.dp).rotate(simArrowRotation))
                     }
