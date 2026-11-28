@@ -1394,7 +1394,7 @@ private class UiStrings(val fa: Boolean) {
     val delete get() = if (fa) "حذف" else "Delete"
     val deleteSelected get() = if (fa) "حذف موارد انتخاب‌شده" else "Delete selected"
     val confirmBulkDelete get() = if (fa) "تمام پیامک‌های گفتگوهای انتخاب‌شده از صندوق پیامک دستگاه حذف می‌شوند. این عملیات قابل بازگشت نیست." else "All SMS in the selected conversations will be deleted from the device inbox. This cannot be undone."
-    val cancel get() = if (fa) "انصراف" else "Cancel"
+
     val localPrivacy get() = if (fa) "پیام‌ها و قوانین روی دستگاه پردازش می‌شوند؛ SMSentry محتوای پیامک را به سرور ارسال نمی‌کند." else "Messages and rules are processed on-device. SMSentry does not upload SMS content."
     val restoreNeedsDefault get() = if (fa) "برای بازیابی، SMSentry باید برنامه پیامک پیش‌فرض باشد." else "SMSentry must be the default SMS app to restore."
     val replyHint get() = if (fa) "برای پاسخ، پیام جدید بنویس" else "Write a new reply"
