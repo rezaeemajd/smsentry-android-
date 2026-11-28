@@ -1,9 +1,15 @@
 name: Android CI
+
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
-  build:
+  build-and-test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -11,11 +17,16 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v3
-      - name: Build debug APK
-        run: gradle assembleDebug
+      - name: Install Android SDK platform
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/gradle-build-action@v3
+        with:
+          gradle-version: 8.9
+          arguments: assembleDebug testDebugUnitTest
       - uses: actions/upload-artifact@v4
+        if: success()
         with:
           name: smsentry-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
