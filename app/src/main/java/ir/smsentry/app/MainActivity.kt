@@ -31,6 +31,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
@@ -63,6 +64,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -838,6 +841,109 @@ private fun ConversationCard(
     }
 }
 
+
+@Composable
+private fun MmsPartPreview(part: MmsMediaPart) {
+    val context = LocalContext.current
+    val isImage = part.mimeType.startsWith("image/")
+    var bitmap by remember(part.uri) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var loadFailed by remember(part.uri) { mutableStateOf(false) }
+
+    if (isImage) {
+        LaunchedEffect(part.uri) {
+            val decoded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val resolver = context.contentResolver
+                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    resolver.openInputStream(part.uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+                    val sample = android.graphics.BitmapFactory.Options().apply {
+                        inSampleSize = calculateInSampleSize(bounds, 1200, 1200)
+                    }
+                    resolver.openInputStream(part.uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, sample) }
+                }.getOrNull()
+            }
+            bitmap = decoded
+            loadFailed = decoded == null
+        }
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap!!.asImageBitmap(),
+                contentDescription = part.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 220.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(part.uri, part.mimeType)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            })
+                        }.onFailure {
+                            Toast.makeText(context, if (part.name.isNotBlank()) part.name else "MMS", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+            )
+        } else {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.AttachFile, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (loadFailed) (if (part.name.isNotBlank()) part.name else "Image attachment") else (if (part.name.isNotBlank()) part.name else "Loading image…"),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+    } else {
+        Row(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
+                .clickable {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(part.uri, part.mimeType)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        })
+                    }.onFailure {
+                        Toast.makeText(context, if (part.name.isNotBlank()) part.name else part.mimeType, Toast.LENGTH_SHORT).show()
+                    }
+                }
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Filled.AttachFile, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(part.name.ifBlank { part.mimeType }, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(part.mimeType, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(if (part.mimeType.startsWith("audio/")) "▶" else "↗", style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+private fun calculateInSampleSize(
+    options: android.graphics.BitmapFactory.Options,
+    maxWidth: Int,
+    maxHeight: Int
+): Int {
+    var sample = 1
+    val width = options.outWidth
+    val height = options.outHeight
+    if (width <= 0 || height <= 0) return sample
+    while (width / sample > maxWidth || height / sample > maxHeight) {
+        sample *= 2
+    }
+    return sample.coerceAtLeast(1)
+}
+
 @Composable
 private fun ThreadScreen(
     messages: List<InboxSms>,
@@ -899,8 +1005,11 @@ private fun ThreadScreen(
                                 Text("MMS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             }
                             Text(sms.body, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.clickable { selectedIds = if (selected) selectedIds - sms.id else selectedIds + sms.id })
-                            if (sms.hasAttachments) {
+                            if (sms.hasAttachments && sms.mediaParts.isEmpty()) {
                                 Text(if (strings.fa) "پیوست چندرسانه‌ای" else "Multimedia attachment", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            sms.mediaParts.forEach { part ->
+                                MmsPartPreview(part)
                             }
                             Text(formatSmsDate(sms.receivedAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             val deliveryLabel = when (sms.type) {
