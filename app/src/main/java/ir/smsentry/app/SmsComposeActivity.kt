@@ -29,6 +29,8 @@ class SmsComposeActivity : ComponentActivity() {
 private fun ComposeSmsScreen() {
     val context = LocalContext.current
     val activity = context as Activity
+    val isPersian = context.getSharedPreferences("smsentry", android.content.Context.MODE_PRIVATE)
+        .getString("ui_language", "fa") != "en"
     var address by remember {
         mutableStateOf(activity.intent.data?.schemeSpecificPart?.substringBefore('?').orEmpty())
     }
@@ -41,7 +43,7 @@ private fun ComposeSmsScreen() {
         val destination = address.trim()
         val text = message.trim()
         if (destination.isEmpty() || text.isEmpty()) {
-            Toast.makeText(context, "شماره و متن پیام را وارد کنید", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, if (isPersian) "شماره و متن پیام را وارد کنید" else "Enter recipient and message", Toast.LENGTH_SHORT).show()
             return
         }
         try {
@@ -54,10 +56,10 @@ private fun ComposeSmsScreen() {
             val parts = manager.divideMessage(text)
             if (parts.size > 1) manager.sendMultipartTextMessage(destination, null, parts, null, null)
             else manager.sendTextMessage(destination, null, text, null, null)
-            Toast.makeText(context, "ارسال پیامک به سیستم واگذار شد", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, if (isPersian) "درخواست ارسال پیامک ثبت شد" else "SMS send request submitted", Toast.LENGTH_SHORT).show()
             activity.finish()
         } catch (error: Exception) {
-            Toast.makeText(context, "ارسال ناموفق: ${error.message ?: "خطای سیستم"}", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "${if (isPersian) "ارسال ناموفق" else "Send failed"}: ${error.message ?: "System error"}", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -65,7 +67,7 @@ private fun ComposeSmsScreen() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) send()
-        else Toast.makeText(context, "مجوز ارسال پیامک داده نشد", Toast.LENGTH_SHORT).show()
+        else Toast.makeText(context, if (isPersian) "مجوز ارسال پیامک داده نشد" else "SMS permission was denied", Toast.LENGTH_SHORT).show()
     }
 
     MaterialTheme {
@@ -73,17 +75,17 @@ private fun ComposeSmsScreen() {
             Modifier.fillMaxSize().padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text("پیام جدید", style = MaterialTheme.typography.headlineMedium)
+            Text(if (isPersian) "پیام جدید" else "New message", style = MaterialTheme.typography.headlineMedium)
             OutlinedTextField(
                 value = address,
                 onValueChange = { address = it },
-                label = { Text("شماره گیرنده") },
+                label = { Text(if (isPersian) "شماره گیرنده" else "Recipient") },
                 modifier = Modifier.fillMaxWidth()
             )
             OutlinedTextField(
                 value = message,
                 onValueChange = { message = it },
-                label = { Text("متن پیام") },
+                label = { Text(if (isPersian) "متن پیام" else "Message") },
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 4
             )
@@ -96,8 +98,8 @@ private fun ComposeSmsScreen() {
                     }
                 },
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("ارسال پیامک") }
-            Text("ارسال پیامک ممکن است هزینه اپراتور داشته باشد.", style = MaterialTheme.typography.bodySmall)
+            ) { Text(if (isPersian) "ارسال پیامک" else "Send SMS") }
+            Text(if (isPersian) "ارسال پیامک ممکن است هزینه اپراتور داشته باشد." else "SMS may incur carrier charges.", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
