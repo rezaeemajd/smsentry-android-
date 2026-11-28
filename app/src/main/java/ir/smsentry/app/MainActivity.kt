@@ -1237,7 +1237,12 @@ private fun sendMmsNow(
         val threadId = runCatching {
             Telephony.Threads.getOrCreateThreadId(context, recipients.toSet())
         }.getOrDefault(com.klinker.android.send_message.Transaction.NO_THREAD_ID)
-        com.klinker.android.send_message.Transaction(context, settings).sendNewMessage(message, threadId)
+        val sentCallback = Intent(context, MmsSentReceiverImpl::class.java).apply {
+            action = "ir.smsentry.app.MMS_SENT.${java.util.UUID.randomUUID()}"
+        }
+        com.klinker.android.send_message.Transaction(context, settings)
+            .setExplicitBroadcastForSentMms(sentCallback)
+            .sendNewMessage(message, threadId)
         Toast.makeText(context, strings.mmsQueued, Toast.LENGTH_LONG).show()
         onSent(recipients, body.ifBlank { attachment.name })
     } catch (error: Exception) {
