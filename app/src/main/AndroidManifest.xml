@@ -22,7 +22,8 @@
     <application
         android:label="SMSentry"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
-        android:allowBackup="false">
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_smsentry">
 
         <activity
             android:name=".MainActivity"
