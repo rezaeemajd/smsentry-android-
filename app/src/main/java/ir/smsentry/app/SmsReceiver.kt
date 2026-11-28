@@ -1,15 +1,12 @@
 package ir.smsentry.app
 
 import android.content.BroadcastReceiver
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.app.PendingIntent
-import android.content.ClipboardManager
-import android.content.ClipData
-import android.os.Build
 import android.provider.Telephony
 import android.telephony.SmsMessage
+import android.content.ClipboardManager
+import android.content.ClipData
 import android.widget.Toast
 
 class SmsReceiver : BroadcastReceiver() {
@@ -20,8 +17,8 @@ class SmsReceiver : BroadcastReceiver() {
         if (!isDeliver && !isReceived) return
 
         val isDefaultSmsApp = Telephony.Sms.getDefaultSmsPackage(context) == context.packageName
-        // The default app receives SMS_DELIVER and may also receive SMS_RECEIVED.
-        // Process the delivered copy only to avoid duplicate inserts and OTP copies.
+        // A default SMS app receives SMS_DELIVER for inbox processing. SMS_RECEIVED
+        // is a non-abortable notification intended for other verification use cases.
         if (isReceived && isDefaultSmsApp) return
         if (isDeliver && !isDefaultSmsApp) return
 
@@ -32,37 +29,19 @@ class SmsReceiver : BroadcastReceiver() {
         val receivedAt = messages.firstOrNull()?.timestampMillis ?: System.currentTimeMillis()
 
         val classification = SmsRuleEngine.classify(sender, body, SmsRuleStore.rules(context))
-
         if (isDeliver) {
             if (classification.decision == MessageDecision.BLOCK) {
                 QuarantineStore.add(context, sender, body, receivedAt, classification.reason)
                 return
             }
-            try {
-                val threadId = Telephony.Threads.getOrCreateThreadId(context, sender)
-                val values = ContentValues().apply {
-                    put(Telephony.Sms.ADDRESS, sender)
-                    put(Telephony.Sms.BODY, body)
-                    put(Telephony.Sms.DATE, receivedAt)
-                    put(Telephony.Sms.DATE_SENT, receivedAt)
-                    put(Telephony.Sms.READ, 0)
-                    put(Telephony.Sms.SEEN, 0)
-                    put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
-                    put(Telephony.Sms.THREAD_ID, threadId)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
-                        put(Telephony.Sms.SUBSCRIPTION_ID, messages.firstOrNull()?.subscriptionId ?: -1)
-                    }
-                }
-                context.contentResolver.insert(Telephony.Sms.Inbox.CONTENT_URI, values)
-            } catch (error: Exception) {
-                // Preserve the SMS for recovery if the provider write fails.
+            if (!SmsInboxRepository.insert(context, sender, body, receivedAt)) {
                 QuarantineStore.add(
                     context, sender, body, receivedAt,
-                    "ذخیره در صندوق پیامک ناموفق بود: ${error.javaClass.simpleName}"
+                    "ذخیره پیام در صندوق پیامک ناموفق بود؛ برای بازیابی بررسی کنید"
                 )
+                return
             }
         }
-
         copyOtpIfEnabled(context, body)
     }
 
