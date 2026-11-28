@@ -299,7 +299,12 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
                             },
                             onSearch = { searchOpen = !searchOpen; if (!searchOpen) searchText = "" },
                             onSearchText = { searchText = it },
-                            onMenu = { showMenu = true }
+                            onMenu = { showMenu = true },
+                            showMenu = showMenu,
+                            onMenuDismiss = { showMenu = false },
+                            onMenuSettings = { showMenu = false; page = SmsPage.SETTINGS },
+                            onMenuSearch = { showMenu = false; searchOpen = true },
+                            onMenuRefresh = { showMenu = false; refresh() }
                         )
                     },
                 ) { padding ->
@@ -398,24 +403,6 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
                     }
                 }
 
-                DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                    DropdownMenuItem(
-                        text = { Text(strings.settings) },
-                        leadingIcon = { Icon(Icons.Default.Settings, null) },
-                        onClick = { showMenu = false; page = SmsPage.SETTINGS }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(strings.search) },
-                        leadingIcon = { Icon(Icons.Default.Search, null) },
-                        onClick = { showMenu = false; searchOpen = true }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(strings.refresh) },
-                        leadingIcon = { Icon(Icons.Default.Sms, null) },
-                        onClick = { showMenu = false; refresh() }
-                    )
-                }
-
                 if (showDefaultRoleDialog) {
                     AlertDialog(
                         onDismissRequest = { showDefaultRoleDialog = false },
@@ -444,7 +431,12 @@ private fun SmsTopBar(
     onBack: () -> Unit,
     onSearch: () -> Unit,
     onSearchText: (String) -> Unit,
-    onMenu: () -> Unit
+    onMenu: () -> Unit,
+    showMenu: Boolean,
+    onMenuDismiss: () -> Unit,
+    onMenuSettings: () -> Unit,
+    onMenuSearch: () -> Unit,
+    onMenuRefresh: () -> Unit
 ) {
     Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f), tonalElevation = 2.dp) {
         Column {
@@ -457,7 +449,15 @@ private fun SmsTopBar(
                     Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else if (strings.isPersian) {
                     // In RTL keep the overflow menu and search physically at the top-right.
-                    IconButton(onClick = onMenu) { Icon(Icons.Default.MoreVert, contentDescription = strings.more) }
+                    SmsOverflowMenuButton(
+                        expanded = showMenu,
+                        onOpen = onMenu,
+                        onDismiss = onMenuDismiss,
+                        onSettings = onMenuSettings,
+                        onSearch = onMenuSearch,
+                        onRefresh = onMenuRefresh,
+                        strings = strings
+                    )
                     IconButton(onClick = onSearch) { Icon(Icons.Default.Search, contentDescription = strings.search) }
                     Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Box(
@@ -496,6 +496,40 @@ private fun SmsTopBar(
                     shape = RoundedCornerShape(18.dp)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun SmsOverflowMenuButton(
+    expanded: Boolean,
+    onOpen: () -> Unit,
+    onDismiss: () -> Unit,
+    onSettings: () -> Unit,
+    onSearch: () -> Unit,
+    onRefresh: () -> Unit,
+    strings: UiStrings
+) {
+    Box {
+        IconButton(onClick = onOpen) {
+            Icon(Icons.Default.MoreVert, contentDescription = strings.more)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+            DropdownMenuItem(
+                text = { Text(strings.settings) },
+                leadingIcon = { Icon(Icons.Default.Settings, null) },
+                onClick = onSettings
+            )
+            DropdownMenuItem(
+                text = { Text(strings.search) },
+                leadingIcon = { Icon(Icons.Default.Search, null) },
+                onClick = onSearch
+            )
+            DropdownMenuItem(
+                text = { Text(strings.refresh) },
+                leadingIcon = { Icon(Icons.Default.Sms, null) },
+                onClick = onRefresh
+            )
         }
     }
 }
