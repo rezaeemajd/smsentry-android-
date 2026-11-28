@@ -420,6 +420,15 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
                             strings = strings,
                             onReply = { draftMessage = ""; page = SmsPage.COMPOSE },
                             onForward = { text -> draftMessage = text; page = SmsPage.COMPOSE },
+                            onDeleteMessages = { ids ->
+                                if (Telephony.Sms.getDefaultSmsPackage(context) != context.packageName) {
+                                    Toast.makeText(context, if (fa) "برای حذف پیام‌ها، SMSentry را پیامک پیش‌فرض کنید." else "Set SMSentry as the default SMS app to delete messages.", Toast.LENGTH_LONG).show()
+                                } else {
+                                    val deleted = SmsInboxRepository.deleteMessages(context, ids)
+                                    selectedThread?.let { threadMessages = SmsInboxRepository.conversation(context, it) }
+                                    Toast.makeText(context, if (fa) "$deleted پیام حذف شد." else "$deleted messages deleted.", Toast.LENGTH_SHORT).show()
+                                }
+                            },
                             onRefresh = {
                                 selectedThread?.let { threadMessages = SmsInboxRepository.conversation(context, it) }
                             },
@@ -815,11 +824,13 @@ private fun ThreadScreen(
     strings: UiStrings,
     onReply: () -> Unit,
     onForward: (String) -> Unit,
+    onDeleteMessages: (Set<Long>) -> Unit,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showDeleteConfirmation by remember { mutableStateOf(false) }
     val selectedMessages = messages.filter { it.id in selectedIds }
     val selectedText = selectedMessages.sortedBy { it.receivedAt }.joinToString("\n") { it.body }
     Column(modifier.fillMaxSize()) {
@@ -838,6 +849,7 @@ private fun ThreadScreen(
                         context.startActivity(Intent.createChooser(intent, strings.share))
                     }) { Text(strings.share) }
                     TextButton(onClick = { onForward(selectedText); selectedIds = emptySet() }) { Text(strings.forward) }
+                    TextButton(onClick = { showDeleteConfirmation = true }) { Text(strings.deleteSelected) }
                 }
             }
         }
@@ -863,6 +875,21 @@ private fun ThreadScreen(
                     }
                 }
             }
+        }
+        if (showDeleteConfirmation) {
+            AlertDialog(
+                onDismissRequest = { showDeleteConfirmation = false },
+                title = { Text(strings.deleteSelected) },
+                text = { Text(strings.confirmMessageDelete) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        onDeleteMessages(selectedIds)
+                        selectedIds = emptySet()
+                        showDeleteConfirmation = false
+                    }) { Text(strings.delete) }
+                },
+                dismissButton = { TextButton(onClick = { showDeleteConfirmation = false }) { Text(strings.cancel) } }
+            )
         }
         Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1490,6 +1517,7 @@ private class UiStrings(val fa: Boolean) {
     val copied get() = if (fa) "پیام‌ها کپی شدند." else "Messages copied."
     val share get() = if (fa) "اشتراک‌گذاری" else "Share"
     val forward get() = if (fa) "ارسال مجدد" else "Forward"
+    val confirmMessageDelete get() = if (fa) "فقط پیام‌های انتخاب‌شده از پیامک‌های دستگاه حذف می‌شوند؛ بقیه پیام‌های گفتگو باقی می‌مانند. این کار قابل بازگشت نیست." else "Only selected SMS messages will be deleted from the device. Other messages in this conversation will remain. This cannot be undone."
     val to get() = if (fa) "گیرنده" else "To"
     val chooseContacts get() = if (fa) "انتخاب مخاطب" else "Choose contacts"
     val numberOrRecipient get() = if (fa) "شماره یا مخاطب" else "Number or recipient"
