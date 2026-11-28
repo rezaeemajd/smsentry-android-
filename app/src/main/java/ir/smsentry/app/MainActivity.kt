@@ -383,7 +383,8 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
                 }
 
                 if (page == SmsPage.INBOX) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomRight) {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
                         FloatingActionButton(
                             onClick = { selectedThread = null; page = SmsPage.COMPOSE },
                             modifier = Modifier.padding(20.dp),
@@ -392,6 +393,7 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
                             shape = CircleShape
                         ) {
                             Icon(Icons.Default.Add, contentDescription = strings.newMessage)
+                        }
                         }
                     }
                 }
