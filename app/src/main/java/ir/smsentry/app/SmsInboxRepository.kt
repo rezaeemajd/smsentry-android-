@@ -196,7 +196,7 @@ object SmsInboxRepository {
                             text.append(partText)
                         }
                     } else if (contentType.isNotBlank() && contentType != "application/smil" &&
-                        !contentType.startsWith("application/")) {
+                        !contentType.startsWith("text/")) {
                         val name = cursor.getString(3).orEmpty().ifBlank {
                             when {
                                 contentType.startsWith("image/") -> "تصویر"
