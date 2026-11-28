@@ -864,7 +864,13 @@ private fun sendSmsNow(
     strings: UiStrings,
     onSent: (List<String>, String) -> Unit
 ) {
-    if (recipients.isEmpty() || body.isBlank()) return
+    val normalizedRecipients = recipients.map { recipient ->
+        SmsRuleEngine.normalize(recipient).filter { it.isDigit() || it == '+' }
+    }.filter { it.isNotBlank() }.distinct()
+    if (normalizedRecipients.isEmpty() || body.isBlank()) {
+        Toast.makeText(context, strings.completeMessage, Toast.LENGTH_SHORT).show()
+        return
+    }
     try {
         val manager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             context.getSystemService(SmsManager::class.java) ?: SmsManager.getDefault()
@@ -873,11 +879,11 @@ private fun sendSmsNow(
             SmsManager.getDefault()
         }
         val parts = manager.divideMessage(body)
-        recipients.forEach { number ->
+        normalizedRecipients.forEach { number ->
             if (parts.size > 1) manager.sendMultipartTextMessage(number, null, parts, null, null)
             else manager.sendTextMessage(number, null, body, null, null)
         }
-        onSent(recipients, body)
+        onSent(normalizedRecipients, body)
         Toast.makeText(context, strings.smsSubmitted, Toast.LENGTH_LONG).show()
     } catch (error: Exception) {
         Toast.makeText(context, "${strings.sendFailed}: ${error.message ?: ""}", Toast.LENGTH_LONG).show()
