@@ -1089,7 +1089,7 @@ private fun ComposeScreen(
     var contacts by remember { mutableStateOf(emptyList<ContactEntry>()) }
     var showContacts by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
-    var attachment by remember { mutableStateOf<MmsAttachment?>(null) }
+    var attachments by remember { mutableStateOf(emptyList<MmsAttachment>()) }
     var simOptions by remember { mutableStateOf(emptyList<SimOption>()) }
     var selectedSubscriptionId by remember { mutableIntStateOf(defaultSmsSubscriptionId()) }
     var simMenuExpanded by remember { mutableStateOf(false) }
@@ -1116,8 +1116,8 @@ private fun ComposeScreen(
     }
     val smsPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
-            val attached = attachment
-            if (attached != null) sendMmsNow(context, selectedRecipients.toList(), body, attached, selectedSubscriptionId, strings) { recipients, text -> onSent(recipients, text, true) }
+            val attached = attachments
+            if (attached.isNotEmpty()) sendMmsNow(context, selectedRecipients.toList(), body, attached, selectedSubscriptionId, strings) { recipients, text -> onSent(recipients, text, true) }
             else sendSmsNow(context, selectedRecipients.toList(), body, strings, selectedSubscriptionId) { recipients, text -> onSent(recipients, text, false) }
             sending = false
         } else {
@@ -1126,15 +1126,20 @@ private fun ComposeScreen(
         }
     }
 
-    val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
+    val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
             runCatching {
-                val mime = context.contentResolver.getType(uri)?.lowercase(Locale.ROOT).orEmpty()
-                require(mime.startsWith("image/") || mime.startsWith("audio/") || mime.startsWith("video/")) { strings.mmsUnsupportedType }
-                val name = queryDisplayName(context.contentResolver, uri) ?: "attachment"
-                val size = queryDisplaySize(context.contentResolver, uri)
-                require(size <= 5L * 1024L * 1024L) { strings.mmsAttachmentTooLarge }
-                attachment = MmsAttachment(uri, mime, name, size)
+                val additions = uris.map { uri ->
+                    val mime = context.contentResolver.getType(uri)?.lowercase(Locale.ROOT).orEmpty()
+                    require(mime.startsWith("image/") || mime.startsWith("audio/") || mime.startsWith("video/")) { strings.mmsUnsupportedType }
+                    val name = queryDisplayName(context.contentResolver, uri) ?: "attachment"
+                    val size = queryDisplaySize(context.contentResolver, uri)
+                    require(size <= 5L * 1024L * 1024L) { strings.mmsAttachmentTooLarge }
+                    MmsAttachment(uri, mime, name, size)
+                }
+                val combined = (attachments + additions).distinctBy { it.uri }
+                require(combined.size <= 10 && combined.sumOf { it.sizeBytes } <= 5L * 1024L * 1024L) { strings.mmsAttachmentTooLarge }
+                attachments = combined
             }.onFailure { Toast.makeText(context, it.message ?: strings.mmsAttachmentFailed, Toast.LENGTH_LONG).show() }
         }
     }
@@ -1193,13 +1198,13 @@ private fun ComposeScreen(
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Text(strings.message, style = MaterialTheme.typography.labelLarge)
-            TextButton(onClick = { attachmentPicker.launch(arrayOf("image/*", "audio/*", "video/*")) }, enabled = attachment == null) {
+            TextButton(onClick = { attachmentPicker.launch(arrayOf("image/*", "audio/*", "video/*")) }) {
                 Icon(Icons.Default.AttachFile, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(5.dp))
                 Text(strings.addAttachment)
             }
         }
-        attachment?.let { file ->
+        attachments.forEachIndexed { index, file ->
             Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.tertiaryContainer) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.AttachFile, null)
@@ -1207,7 +1212,7 @@ private fun ComposeScreen(
                         Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                         Text("${file.mimeType} · ${file.sizeBytes / 1024} KB", style = MaterialTheme.typography.labelSmall)
                     }
-                    IconButton(onClick = { attachment = null }) { Icon(Icons.Default.Close, contentDescription = strings.remove) }
+                    IconButton(onClick = { attachments = attachments.filterIndexed { i, _ -> i != index } }) { Icon(Icons.Default.Close, contentDescription = strings.remove) }
                 }
             }
         }
@@ -1258,12 +1263,12 @@ private fun ComposeScreen(
             }
             Button(
                 onClick = {
-                    if (selectedRecipients.isEmpty() || (body.isBlank() && attachment == null)) {
+                    if (selectedRecipients.isEmpty() || (body.isBlank() && attachments.isEmpty())) {
                         Toast.makeText(context, strings.completeMessage, Toast.LENGTH_SHORT).show()
                     } else if (context.checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED) {
                         sending = true
-                        val attached = attachment
-                        if (attached != null) {
+                        val attached = attachments
+                        if (attached.isNotEmpty()) {
                             sendMmsNow(context, selectedRecipients.toList(), body, attached, selectedSubscriptionId, strings) { recipients, text -> onSent(recipients, text, true) }
                         } else {
                             sendSmsNow(context, selectedRecipients.toList(), body, strings, selectedSubscriptionId) { recipients, text -> onSent(recipients, text, false) }
@@ -1277,9 +1282,9 @@ private fun ComposeScreen(
                 modifier = Modifier.weight(1f).height(54.dp),
                 enabled = !sending
             ) {
-                Icon(if (attachment != null) Icons.Default.AttachFile else Icons.Default.Send, null)
+                Icon(if (attachments.isNotEmpty()) Icons.Default.AttachFile else Icons.Default.Send, null)
                 Spacer(Modifier.width(8.dp))
-                Text(if (sending) strings.sending else if (attachment != null) strings.sendMms else strings.send)
+                Text(if (sending) strings.sending else if (attachments.isNotEmpty()) strings.sendMms else strings.send)
             }
         }
     }
@@ -1347,7 +1352,7 @@ private fun sendMmsNow(
     context: Context,
     recipients: List<String>,
     body: String,
-    attachment: MmsAttachment,
+    attachments: List<MmsAttachment>,
     subscriptionId: Int,
     strings: UiStrings,
     onSent: (List<String>, String) -> Unit
@@ -1355,24 +1360,29 @@ private fun sendMmsNow(
     var savedMessageUri: Uri? = null
     var pduFile: File? = null
     try {
-        val mime = attachment.mimeType.lowercase(Locale.ROOT)
-        require(mime.startsWith("image/") || mime.startsWith("audio/") || mime.startsWith("video/")) {
-            strings.mmsUnsupportedType
+        require(attachments.isNotEmpty()) { strings.mmsAttachmentFailed }
+        val parts = mutableListOf<com.google.android.mms.MMSPart>()
+        var aggregateBytes = 0L
+        attachments.forEach { attachment ->
+            val mime = attachment.mimeType.lowercase(Locale.ROOT)
+            require(mime.startsWith("image/") || mime.startsWith("audio/") || mime.startsWith("video/")) { strings.mmsUnsupportedType }
+            val bytes = context.contentResolver.openInputStream(attachment.uri)?.use { input ->
+                val output = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                var currentBytes = 0
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    currentBytes += count
+                    aggregateBytes += count
+                    require(currentBytes <= 5 * 1024 * 1024 && aggregateBytes <= 5L * 1024L * 1024L) { strings.mmsAttachmentTooLarge }
+                    output.write(buffer, 0, count)
+                }
+                output.toByteArray()
+            } ?: throw IllegalStateException(strings.mmsAttachmentFailed)
+            require(bytes.isNotEmpty()) { strings.mmsAttachmentFailed }
+            parts += com.google.android.mms.MMSPart().apply { Name = attachment.name; MimeType = mime; Data = bytes }
         }
-        val bytes = context.contentResolver.openInputStream(attachment.uri)?.use { input ->
-            val output = java.io.ByteArrayOutputStream()
-            val buffer = ByteArray(8192)
-            var total = 0
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                total += count
-                require(total <= 5 * 1024 * 1024) { strings.mmsAttachmentTooLarge }
-                output.write(buffer, 0, count)
-            }
-            output.toByteArray()
-        } ?: throw IllegalStateException(strings.mmsAttachmentFailed)
-        require(bytes.isNotEmpty()) { strings.mmsAttachmentFailed }
 
         val settings = com.klinker.android.send_message.Settings().apply {
             if (subscriptionId >= 0) setSubscriptionId(subscriptionId)
@@ -1382,12 +1392,7 @@ private fun sendMmsNow(
         // SmsManager directly. The archived library creates a PendingIntent without
         // FLAG_IMMUTABLE/MUTABLE, which Android 12+ rejects for targetSdk 31+.
         com.klinker.android.send_message.Transaction(context, settings)
-        val parts = mutableListOf<com.google.android.mms.MMSPart>()
-        parts += com.google.android.mms.MMSPart().apply {
-            Name = attachment.name
-            MimeType = mime
-            Data = bytes
-        }
+        
         if (body.isNotBlank()) {
             parts += com.google.android.mms.MMSPart().apply {
                 Name = "text.txt"
@@ -1434,7 +1439,7 @@ private fun sendMmsNow(
         }
         manager.sendMultimediaMessage(context, contentUri, null, null, sentPendingIntent)
         Toast.makeText(context, strings.mmsQueued, Toast.LENGTH_LONG).show()
-        onSent(recipients, body.ifBlank { attachment.name })
+        onSent(recipients, body.ifBlank { attachments.firstOrNull()?.name.orEmpty() })
     } catch (error: Exception) {
         savedMessageUri?.let { uri ->
             runCatching {
