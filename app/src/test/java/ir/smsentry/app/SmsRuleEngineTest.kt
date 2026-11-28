@@ -1,0 +1,46 @@
+package ir.smsentry.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class SmsRuleEngineTest {
+    @Test fun normalizesPersianArabicLettersAndDigits() {
+        assertEquals("کد 123", SmsRuleEngine.normalize("كُد ۱۲۳"))
+        assertEquals("ی", SmsRuleEngine.normalize("ي"))
+    }
+
+    @Test fun allowSenderHasPriority() {
+        val result = SmsRuleEngine.classify(
+            "3000", "تبلیغ وام فوری", SmsRuleSet(allowedSenders = setOf("3000"))
+        )
+        assertEquals(MessageDecision.ALLOW, result.decision)
+    }
+
+    @Test fun otpIsProtectedEvenIfKeywordIsBlocked() {
+        val result = SmsRuleEngine.classify(
+            "1000", "کد تایید ورود شما ۱۲۳۴ است",
+            SmsRuleSet(blockedKeywords = setOf("کد"))
+        )
+        assertEquals(MessageDecision.PROTECT, result.decision)
+    }
+
+    @Test fun bankMessageIsProtected() {
+        val result = SmsRuleEngine.classify(
+            "BANK", "برداشت از کارت شما انجام شد",
+            SmsRuleSet(blockedSenders = setOf("BANK"))
+        )
+        assertEquals(MessageDecision.PROTECT, result.decision)
+    }
+
+    @Test fun userBlockedKeywordBlocksOrdinaryMessage() {
+        val result = SmsRuleEngine.classify(
+            "5000", "فروش ویژه امروز", SmsRuleSet(blockedKeywords = setOf("فروش ویژه"))
+        )
+        assertEquals(MessageDecision.BLOCK, result.decision)
+    }
+
+    @Test fun highConfidenceSpamPatternBlocks() {
+        val result = SmsRuleEngine.classify("5000", "برنده شدید، جایزه ویژه")
+        assertEquals(MessageDecision.BLOCK, result.decision)
+    }
+}
