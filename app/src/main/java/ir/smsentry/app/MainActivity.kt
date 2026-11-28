@@ -200,7 +200,7 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean) {
         scope.launch {
             val result = withContext(Dispatchers.IO) { SmsInboxRepository.reapplyRules(context) }
             refresh()
-            reapplySummary = "${result.message} • ${if (fa) "قرنطینه: ${result.movedToQuarantine}، خطا: ${result.failed}" else "Quarantined: ${result.movedToQuarantine}, failed: ${result.failed}"}"
+            reapplySummary = "${result.message} • ${if (fa) "قرنطینه: ${result.movedToQuarantine}، خطا: ${result.failed}، باقی‌مانده به‌علت پر بودن قرنطینه: ${result.skippedCapacity}" else "Quarantined: ${result.movedToQuarantine}, failed: ${result.failed}, skipped because quarantine is full: ${result.skippedCapacity}"}"
             reapplyBusy = false
         }
     }
@@ -308,7 +308,7 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean) {
                             onFont = {
                                 fontChoice = it
                                 prefs.edit().putString("ui_font", it.name).apply()
-                                if (it == SmsFontChoice.CUSTOM && customFontPath.isBlank()) fontPicker.launch(arrayOf("font/*", "application/octet-stream"))
+                                if (it == SmsFontChoice.CUSTOM && customFontPath.isBlank()) fontPicker.launch(arrayOf("*/*"))
                             },
                             onImportFont = { fontPicker.launch(arrayOf("font/*", "application/octet-stream")) },
                             autoCopy = autoCopy,
