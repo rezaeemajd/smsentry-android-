@@ -12,7 +12,9 @@ data class InboxSms(
     val receivedAt: Long,
     val read: Boolean,
     val threadId: Long = 0L,
-    val type: Int = Telephony.Sms.MESSAGE_TYPE_INBOX
+    val type: Int = Telephony.Sms.MESSAGE_TYPE_INBOX,
+    val isMms: Boolean = false,
+    val hasAttachments: Boolean = false
 )
 
 object SmsInboxRepository {
@@ -76,7 +78,8 @@ object SmsInboxRepository {
             Telephony.Sms.MESSAGE_TYPE_FAILED,
             Telephony.Sms.MESSAGE_TYPE_QUEUED
         ).joinToString(",")
-        return query(context, "${Telephony.Sms.TYPE} IN ($visibleTypes)", emptyArray(), limit)
+        return (query(context, "${Telephony.Sms.TYPE} IN ($visibleTypes)", emptyArray(), limit) +
+            queryMms(context, limit))
             .sortedByDescending { it.receivedAt }
     }
 
@@ -93,12 +96,95 @@ object SmsInboxRepository {
             Telephony.Sms.MESSAGE_TYPE_FAILED,
             Telephony.Sms.MESSAGE_TYPE_QUEUED
         ).joinToString(",")
-        return query(
+        return (query(
             context,
             "${Telephony.Sms.THREAD_ID}=? AND ${Telephony.Sms.TYPE} IN ($types)",
             arrayOf(threadId.toString()),
             limit
-        ).sortedBy { it.receivedAt }
+        ) + queryMms(context, limit, threadId)).sortedBy { it.receivedAt }
+    }
+
+
+    /**
+     * Reads fully retrieved MMS messages from the platform provider. Notification-only
+     * rows are excluded so an undownloaded MMS is not shown as complete.
+     */
+    private fun queryMms(context: Context, limit: Int, threadId: Long? = null): List<InboxSms> {
+        return runCatching {
+            val projection = arrayOf(
+                Telephony.Mms._ID, Telephony.Mms.DATE, Telephony.Mms.THREAD_ID,
+                Telephony.Mms.MESSAGE_BOX, Telephony.Mms.READ, Telephony.Mms.SUBJECT,
+                Telephony.Mms.MESSAGE_TYPE
+            )
+            val selection = buildString {
+                append("${Telephony.Mms.MESSAGE_TYPE}=?")
+                if (threadId != null) append(" AND ${Telephony.Mms.THREAD_ID}=?")
+            }
+            val args = if (threadId != null) arrayOf("132", threadId.toString()) else arrayOf("132")
+            val result = mutableListOf<InboxSms>()
+            context.contentResolver.query(
+                Telephony.Mms.CONTENT_URI, projection, selection, args,
+                "${Telephony.Mms.DATE} DESC"
+            )?.use { cursor ->
+                while (cursor.moveToNext() && result.size < limit.coerceIn(1, 5000)) {
+                    val id = cursor.getLong(0)
+                    val dateMillis = cursor.getLong(1) * 1000L
+                    val thread = cursor.getLong(2)
+                    val box = cursor.getInt(3)
+                    val read = cursor.getInt(4) != 0
+                    val subject = cursor.getString(5).orEmpty()
+                    val sender = queryMmsSender(context, id)
+                    val (text, attachments) = queryMmsParts(context, id)
+                    val body = text.ifBlank {
+                        subject.ifBlank { if (attachments) "پیام چندرسانه‌ای" else "MMS" }
+                    }
+                    result += InboxSms(
+                        id = -id, sender = sender, body = body, receivedAt = dateMillis,
+                        read = read, threadId = thread,
+                        type = if (box == 2) Telephony.Sms.MESSAGE_TYPE_SENT else Telephony.Sms.MESSAGE_TYPE_INBOX,
+                        isMms = true, hasAttachments = attachments
+                    )
+                }
+            }
+            result
+        }.getOrDefault(emptyList())
+    }
+
+    private fun queryMmsSender(context: Context, messageId: Long): String {
+        return runCatching {
+            context.contentResolver.query(
+                Telephony.Mms.Addr.CONTENT_URI, arrayOf(Telephony.Mms.Addr.ADDRESS),
+                "${Telephony.Mms.Addr.MSG_ID}=? AND ${Telephony.Mms.Addr.TYPE}=?",
+                arrayOf(messageId.toString(), "137"), null
+            )?.use { if (it.moveToFirst()) it.getString(0).orEmpty() else "" }.orEmpty()
+        }.getOrDefault("")
+    }
+
+    private fun queryMmsParts(context: Context, messageId: Long): Pair<String, Boolean> {
+        return runCatching {
+            val text = StringBuilder()
+            var attachments = false
+            context.contentResolver.query(
+                Telephony.Mms.Part.CONTENT_URI,
+                arrayOf(Telephony.Mms.Part.CONTENT_TYPE, Telephony.Mms.Part.TEXT),
+                "${Telephony.Mms.Part.MSG_ID}=?",
+                arrayOf(messageId.toString()), null
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val contentType = cursor.getString(0).orEmpty()
+                    if (contentType.startsWith("text/plain", true)) {
+                        val partText = cursor.getString(1).orEmpty()
+                        if (partText.isNotBlank()) {
+                            if (text.isNotEmpty()) text.append("\\n")
+                            text.append(partText)
+                        }
+                    } else if (contentType.isNotBlank() && contentType != "application/smil") {
+                        attachments = true
+                    }
+                }
+            }
+            text.toString() to attachments
+        }.getOrDefault("" to false)
     }
 
     private fun query(context: Context, selection: String, args: Array<String>, limit: Int): List<InboxSms> {
@@ -136,23 +222,33 @@ object SmsInboxRepository {
         if (threadIds.isEmpty() || Telephony.Sms.getDefaultSmsPackage(context) != context.packageName) return 0
         val ids = threadIds.filter { it > 0L }.distinct()
         if (ids.isEmpty()) return 0
-        return runCatching {
-            val placeholders = ids.joinToString(",") { "?" }
+        val args = ids.map { it.toString() }.toTypedArray()
+        val placeholders = ids.joinToString(",") { "?" }
+        val smsDeleted = runCatching {
             context.contentResolver.delete(
                 Telephony.Sms.CONTENT_URI,
-                "${Telephony.Sms.THREAD_ID} IN ($placeholders)",
-                ids.map { it.toString() }.toTypedArray()
+                "${Telephony.Sms.THREAD_ID} IN ($placeholders)", args
             )
         }.getOrDefault(0)
+        val mmsDeleted = runCatching {
+            context.contentResolver.delete(
+                Telephony.Mms.CONTENT_URI,
+                "${Telephony.Mms.THREAD_ID} IN ($placeholders)", args
+            )
+        }.getOrDefault(0)
+        return smsDeleted + mmsDeleted
     }
 
     /** Deletes only explicitly selected SMS rows, never the surrounding conversation. */
     fun deleteMessages(context: Context, messageIds: Set<Long>): Int {
         if (messageIds.isEmpty() || Telephony.Sms.getDefaultSmsPackage(context) != context.packageName) return 0
         var deleted = 0
-        messageIds.filter { it > 0L }.distinct().forEach { id ->
+        messageIds.distinct().forEach { id ->
+            if (id == 0L) return@forEach
+            val uri = if (id < 0L) ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, -id)
+                else ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, id)
             val result = runCatching {
-                context.contentResolver.delete(ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, id), null, null)
+                context.contentResolver.delete(uri, null, null)
             }.getOrDefault(0)
             if (result > 0) deleted += result
         }
