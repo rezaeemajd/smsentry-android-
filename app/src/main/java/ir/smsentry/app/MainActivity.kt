@@ -5,6 +5,10 @@ import android.app.Activity
 import android.app.role.RoleManager
 import android.content.ContentResolver
 import android.content.Context
+import android.graphics.Typeface
+import android.net.Uri
+import android.provider.OpenableColumns
+import java.io.File
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.Cursor
@@ -64,7 +68,7 @@ import java.util.Locale
 private enum class SmsPage { INBOX, SETTINGS, THREAD, COMPOSE }
 private enum class InboxFilter { ALL, PERSONAL, PROMO, PROTECTED }
 private enum class SmsThemeMode { LIGHT, BLACK, NAVY, GLASS }
-private enum class SmsFontChoice { SYSTEM, VAZIRMATN, SHABNAM, SAHEL, ESTEDAD }
+private enum class SmsFontChoice { SYSTEM, CUSTOM }
 
 private data class ContactEntry(val name: String, val number: String)
 private data class ThreadPreview(
@@ -99,7 +103,9 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean) {
     val prefs = remember { context.getSharedPreferences("smsentry", Context.MODE_PRIVATE) }
     var themeMode by remember { mutableStateOf(runCatching { SmsThemeMode.valueOf(prefs.getString("ui_theme", "NAVY")!!) }.getOrDefault(SmsThemeMode.NAVY)) }
     var language by remember { mutableStateOf(prefs.getString("ui_language", "fa") ?: "fa") }
-    var fontChoice by remember { mutableStateOf(runCatching { SmsFontChoice.valueOf(prefs.getString("ui_font", "VAZIRMATN")!!) }.getOrDefault(SmsFontChoice.VAZIRMATN)) }
+    var fontChoice by remember { mutableStateOf(runCatching { SmsFontChoice.valueOf(prefs.getString("ui_font", "SYSTEM")!!) }.getOrDefault(SmsFontChoice.SYSTEM)) }
+    var customFontPath by remember { mutableStateOf(prefs.getString("custom_font_path", "") ?: "") }
+    var customFontName by remember { mutableStateOf(prefs.getString("custom_font_name", "") ?: "") }
     var autoCopy by remember { mutableStateOf(prefs.getBoolean("auto_copy_otp", false)) }
     var page by remember { mutableStateOf(SmsPage.INBOX) }
     var selectedThread by remember { mutableStateOf<Long?>(null) }
@@ -118,7 +124,13 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean) {
     val fa = language == "fa"
     val strings = remember(fa) { UiStrings(fa) }
     val colors = smsColorScheme(themeMode)
-    val fontFamily = selectedFont(fontChoice)
+    val customTypeface = remember(customFontPath) {
+        runCatching { if (customFontPath.isNotBlank()) Typeface.createFromFile(customFontPath) else null }.getOrNull()
+    }
+    val fontFamily = remember(fontChoice, customTypeface) {
+        if (fontChoice == SmsFontChoice.CUSTOM && customTypeface != null) androidx.compose.ui.text.font.FontFamily(customTypeface)
+        else FontFamily.SansSerif
+    }
     val refresh = {
         inbox = SmsInboxRepository.latest(context, 5000)
         quarantine = QuarantineStore.list(context)
@@ -129,6 +141,32 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean) {
     }
     val contactsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) Toast.makeText(context, strings.contactsPermission, Toast.LENGTH_LONG).show()
+    }
+    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                val name = queryDisplayName(context, uri)
+                val safeName = name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80).ifBlank { "PersianFont.ttf" }
+                require(safeName.endsWith(".ttf", true) || safeName.endsWith(".otf", true)) {
+                    "Please choose a .ttf or .otf font file"
+                }
+                val fontDir = File(context.filesDir, "fonts").apply { mkdirs() }
+                val target = File(fontDir, safeName)
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                } ?: error("Unable to read font file")
+                Typeface.createFromFile(target.absolutePath)
+                customFontPath = target.absolutePath
+                customFontName = safeName
+                fontChoice = SmsFontChoice.CUSTOM
+                prefs.edit().putString("custom_font_path", target.absolutePath)
+                    .putString("custom_font_name", safeName)
+                    .putString("ui_font", SmsFontChoice.CUSTOM.name).apply()
+                Toast.makeText(context, strings.fontImported, Toast.LENGTH_LONG).show()
+            }.onFailure {
+                Toast.makeText(context, "${strings.fontImportFailed}: ${it.message ?: ""}", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     fun requestDefaultRole() {
@@ -261,10 +299,13 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean) {
                                 prefs.edit().putString("ui_language", it).apply()
                             },
                             fontChoice = fontChoice,
+                            customFontName = customFontName,
                             onFont = {
                                 fontChoice = it
                                 prefs.edit().putString("ui_font", it.name).apply()
+                                if (it == SmsFontChoice.CUSTOM && customFontPath.isBlank()) fontPicker.launch(arrayOf("font/*", "application/octet-stream"))
                             },
+                            onImportFont = { fontPicker.launch(arrayOf("font/*", "application/octet-stream")) },
                             autoCopy = autoCopy,
                             onAutoCopy = {
                                 autoCopy = it
@@ -814,7 +855,9 @@ private fun SettingsScreen(
     language: String,
     onLanguage: (String) -> Unit,
     fontChoice: SmsFontChoice,
+    customFontName: String,
     onFont: (SmsFontChoice) -> Unit,
+    onImportFont: () -> Unit,
     autoCopy: Boolean,
     onAutoCopy: (Boolean) -> Unit,
     onReapply: () -> Unit,
@@ -843,6 +886,8 @@ private fun SettingsScreen(
                 })
                 ChoiceRow(strings.language, language, listOf("fa" to "فارسی", "en" to "English"), onLanguage)
                 ChoiceRow(strings.font, fontChoice.name, SmsFontChoice.values().map { it.name to fontLabel(it, strings) }, { onFont(SmsFontChoice.valueOf(it)) })
+                Text(if (customFontName.isBlank()) strings.fontSupportHint else "${strings.activeFont}: $customFontName", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedButton(onClick = onImportFont, modifier = Modifier.fillMaxWidth()) { Text(strings.importFont) }
             }
         }
         item {
@@ -1013,10 +1058,7 @@ private fun smsColorScheme(mode: SmsThemeMode): ColorScheme = when (mode) {
     )
 }
 
-private fun selectedFont(choice: SmsFontChoice): FontFamily = when (choice) {
-    SmsFontChoice.SYSTEM -> FontFamily.SansSerif
-    SmsFontChoice.VAZIRMATN, SmsFontChoice.SHABNAM, SmsFontChoice.SAHEL, SmsFontChoice.ESTEDAD -> FontFamily.SansSerif
-}
+private fun selectedFont(choice: SmsFontChoice): FontFamily = FontFamily.SansSerif
 
 private fun themeLabel(mode: SmsThemeMode, s: UiStrings) = when (mode) {
     SmsThemeMode.LIGHT -> s.themeLight
@@ -1027,10 +1069,15 @@ private fun themeLabel(mode: SmsThemeMode, s: UiStrings) = when (mode) {
 
 private fun fontLabel(font: SmsFontChoice, s: UiStrings) = when (font) {
     SmsFontChoice.SYSTEM -> s.fontSystem
-    SmsFontChoice.VAZIRMATN -> "Vazirmatn"
-    SmsFontChoice.SHABNAM -> "Shabnam"
-    SmsFontChoice.SAHEL -> "Sahel"
-    SmsFontChoice.ESTEDAD -> "Estedad"
+    SmsFontChoice.CUSTOM -> s.fontCustom
+}
+
+private fun queryDisplayName(context: Context, uri: Uri): String {
+    return runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0).orEmpty() else ""
+        }.orEmpty()
+    }.getOrDefault("")
 }
 
 private fun formatSmsDate(time: Long): String {
@@ -1080,6 +1127,12 @@ private class UiStrings(val fa: Boolean) {
     val themeNavy get() = if (fa) "سرمه‌ای" else "Navy"
     val themeGlass get() = if (fa) "شیشه‌ای سرمه‌ای" else "Glass navy"
     val fontSystem get() = if (fa) "فونت سیستم" else "System font"
+    val fontCustom get() = if (fa) "فونت سفارشی" else "Custom font"
+    val fontSupportHint get() = if (fa) "از فایل فونت TTF/OTF مانند وزیرمتن، شبنم، ساحل یا استعداد استفاده کن." else "Import a TTF/OTF font such as Vazirmatn, Shabnam, Sahel or Estedad."
+    val activeFont get() = if (fa) "فونت فعال" else "Active font"
+    val importFont get() = if (fa) "وارد کردن فایل فونت (TTF/OTF)" else "Import font file (TTF/OTF)"
+    val fontImported get() = if (fa) "فونت وارد و فعال شد." else "Font imported and activated."
+    val fontImportFailed get() = if (fa) "واردکردن فونت ناموفق بود" else "Font import failed"
     val otpSettings get() = if (fa) "رمز یکبارمصرف" else "One-time passwords"
     val autoCopyOtp get() = if (fa) "کپی خودکار رمز" else "Auto-copy OTP"
     val otpPrivacy get() = if (fa) "کپی رمز فقط با فعال‌سازی شما؛ پردازش محلی" else "Copies only when enabled; processed locally"
