@@ -56,6 +56,12 @@ class SmsReceiver : BroadcastReceiver() {
         val otp = OtpParser.extract(body) ?: return
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("OTP", otp))
-        Toast.makeText(context, "کد یکبارمصرف کپی شد", Toast.LENGTH_SHORT).show()
+        val isPersian = context.getSharedPreferences("smsentry", Context.MODE_PRIVATE)
+            .getString("ui_language", "fa") != "en"
+        Toast.makeText(
+            context,
+            if (isPersian) "کد یکبارمصرف کپی شد" else "One-time code copied",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 }
