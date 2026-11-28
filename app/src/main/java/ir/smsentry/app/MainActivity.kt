@@ -265,18 +265,6 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean) {
                             onMenu = { showMenu = true }
                         )
                     },
-                    floatingActionButton = {
-                        if (page == SmsPage.INBOX) {
-                            FloatingActionButton(
-                                onClick = { selectedThread = null; page = SmsPage.COMPOSE },
-                                containerColor = colors.primary,
-                                contentColor = colors.onPrimary,
-                                shape = CircleShape
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = strings.newMessage)
-                            }
-                        }
-                    }
                 ) { padding ->
                     when (page) {
                         SmsPage.INBOX -> InboxScreen(
@@ -357,6 +345,20 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean) {
                     }
                 }
 
+                if (page == SmsPage.INBOX) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomRight) {
+                        FloatingActionButton(
+                            onClick = { selectedThread = null; page = SmsPage.COMPOSE },
+                            modifier = Modifier.padding(20.dp),
+                            containerColor = colors.primary,
+                            contentColor = colors.onPrimary,
+                            shape = CircleShape
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = strings.newMessage)
+                        }
+                    }
+                }
+
                 DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                     DropdownMenuItem(
                         text = { Text(strings.settings) },
@@ -413,6 +415,19 @@ private fun SmsTopBar(
             ) {
                 if (page != SmsPage.INBOX) {
                     IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = strings.back) }
+                    Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } else if (strings.isPersian) {
+                    // In RTL keep the overflow menu and search physically at the top-right.
+                    IconButton(onClick = onMenu) { Icon(Icons.Default.MoreVert, contentDescription = strings.more) }
+                    IconButton(onClick = onSearch) { Icon(Icons.Default.Search, contentDescription = strings.search) }
+                    Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Box(
+                        Modifier.padding(horizontal = 8.dp).size(40.dp).clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Sms, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
+                    }
                 } else {
                     Box(
                         Modifier.padding(horizontal = 8.dp).size(40.dp).clip(RoundedCornerShape(14.dp))
@@ -421,13 +436,9 @@ private fun SmsTopBar(
                     ) {
                         Icon(Icons.Default.Sms, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
                     }
-                }
-                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (page == SmsPage.INBOX) {
+                    Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     IconButton(onClick = onSearch) { Icon(Icons.Default.Search, contentDescription = strings.search) }
-                    Box {
-                        IconButton(onClick = onMenu) { Icon(Icons.Default.MoreVert, contentDescription = strings.more) }
-                    }
+                    IconButton(onClick = onMenu) { Icon(Icons.Default.MoreVert, contentDescription = strings.more) }
                 }
             }
             if (searchOpen && page == SmsPage.INBOX) {
@@ -1104,6 +1115,7 @@ private fun formatSmsDate(time: Long): String {
 }
 
 private class UiStrings(val fa: Boolean) {
+    val isPersian get() = fa
     val appTitle get() = if (fa) "SMSentry" else "SMSentry"
     val settings get() = if (fa) "تنظیمات" else "Settings"
     val conversation get() = if (fa) "گفتگو" else "Conversation"
