@@ -2,6 +2,7 @@ package ir.smsentry.app
 
 import android.Manifest
 import android.app.Activity
+import android.app.PendingIntent
 import android.app.role.RoleManager
 import android.content.ContentResolver
 import android.content.ClipData
@@ -1206,6 +1207,8 @@ private fun sendMmsNow(
     strings: UiStrings,
     onSent: (List<String>, String) -> Unit
 ) {
+    var savedMessageUri: Uri? = null
+    var pduFile: File? = null
     try {
         val mime = attachment.mimeType.lowercase(Locale.ROOT)
         require(mime.startsWith("image/") || mime.startsWith("audio/") || mime.startsWith("video/")) {
@@ -1227,25 +1230,79 @@ private fun sendMmsNow(
         require(bytes.isNotEmpty()) { strings.mmsAttachmentFailed }
 
         val settings = com.klinker.android.send_message.Settings().apply {
-            setUseSystemSending(true)
             if (subscriptionId >= 0) setSubscriptionId(subscriptionId)
             setGroup(recipients.size > 1)
         }
-        val message = com.klinker.android.send_message.Message(body, recipients.toTypedArray()).apply {
-            addMedia(bytes, mime, attachment.name)
-        }
-        val threadId = runCatching {
-            Telephony.Threads.getOrCreateThreadId(context, recipients.toSet())
-        }.getOrDefault(com.klinker.android.send_message.Transaction.NO_THREAD_ID)
-        val sentCallback = Intent(context, MmsSentReceiverImpl::class.java).apply {
-            action = "ir.smsentry.app.MMS_SENT.${java.util.UUID.randomUUID()}"
-        }
+        // Construct the PDU with the library's mature encoder, but send it through
+        // SmsManager directly. The archived library creates a PendingIntent without
+        // FLAG_IMMUTABLE/MUTABLE, which Android 12+ rejects for targetSdk 31+.
         com.klinker.android.send_message.Transaction(context, settings)
-            .setExplicitBroadcastForSentMms(sentCallback)
-            .sendNewMessage(message, threadId)
+        val parts = mutableListOf<com.google.android.mms.MMSPart>()
+        parts += com.google.android.mms.MMSPart().apply {
+            Name = attachment.name
+            MimeType = mime
+            Data = bytes
+        }
+        if (body.isNotBlank()) {
+            parts += com.google.android.mms.MMSPart().apply {
+                Name = "text.txt"
+                MimeType = "text/plain"
+                Data = body.toByteArray(Charsets.UTF_8)
+            }
+        }
+        val messageInfo = com.klinker.android.send_message.Transaction.getBytes(
+            context, true, null, recipients.toTypedArray(), parts.toTypedArray(), null
+        )
+        savedMessageUri = requireNotNull(messageInfo.location) { strings.mmsSendFailed }
+
+        val fileName = "send.${java.util.UUID.randomUUID()}.dat"
+        pduFile = File(context.cacheDir, fileName)
+        pduFile!!.outputStream().use { it.write(messageInfo.bytes) }
+        val contentUri = Uri.Builder()
+            .scheme(ContentResolver.SCHEME_CONTENT)
+            .authority(context.packageName + ".MmsFileProvider")
+            .path(fileName)
+            .build()
+
+        val sentIntent = Intent(context, MmsSentReceiverImpl::class.java).apply {
+            action = "ir.smsentry.app.MMS_SENT.${java.util.UUID.randomUUID()}"
+            putExtra(com.klinker.android.send_message.MmsSentReceiver.EXTRA_CONTENT_URI, savedMessageUri.toString())
+            putExtra(com.klinker.android.send_message.MmsSentReceiver.EXTRA_FILE_PATH, pduFile!!.absolutePath)
+        }
+        val sentPendingIntent = PendingIntent.getBroadcast(
+            context,
+            0,
+            sentIntent,
+            PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val manager = if (subscriptionId >= 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            context.getSystemService(SmsManager::class.java)?.createForSubscriptionId(subscriptionId)
+                ?: SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
+        } else if (subscriptionId >= 0) {
+            @Suppress("DEPRECATION")
+            SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            context.getSystemService(SmsManager::class.java) ?: SmsManager.getDefault()
+        } else {
+            @Suppress("DEPRECATION")
+            SmsManager.getDefault()
+        }
+        manager.sendMultimediaMessage(context, contentUri, null, null, sentPendingIntent)
         Toast.makeText(context, strings.mmsQueued, Toast.LENGTH_LONG).show()
         onSent(recipients, body.ifBlank { attachment.name })
     } catch (error: Exception) {
+        savedMessageUri?.let { uri ->
+            runCatching {
+                context.contentResolver.update(
+                    uri,
+                    android.content.ContentValues().apply { put(Telephony.Mms.MESSAGE_BOX, 5) },
+                    null,
+                    null
+                )
+            }
+        }
+        runCatching { pduFile?.delete() }
+        context.contentResolver.notifyChange(Telephony.Mms.CONTENT_URI, null)
         Toast.makeText(context, error.message ?: strings.mmsSendFailed, Toast.LENGTH_LONG).show()
     }
 }
