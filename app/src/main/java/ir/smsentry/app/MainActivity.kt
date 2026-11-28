@@ -108,6 +108,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             contentResolver.registerContentObserver(Telephony.Sms.CONTENT_URI, true, smsObserver!!)
+            contentResolver.registerContentObserver(Telephony.Mms.CONTENT_URI, true, smsObserver!!)
         }
     }
 
@@ -876,7 +877,13 @@ private fun ThreadScreen(
                         modifier = Modifier.widthIn(max = 320.dp)
                     ) {
                         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            if (sms.isMms) {
+                                Text("MMS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
                             Text(sms.body, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.clickable { selectedIds = if (selected) selectedIds - sms.id else selectedIds + sms.id })
+                            if (sms.hasAttachments) {
+                                Text(if (strings.fa) "پیوست چندرسانه‌ای" else "Multimedia attachment", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             Text(formatSmsDate(sms.receivedAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
