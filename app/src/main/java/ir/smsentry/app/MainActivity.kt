@@ -22,6 +22,7 @@ import android.os.Looper
 import android.provider.ContactsContract
 import android.provider.Telephony
 import android.telephony.SmsManager
+import android.telephony.SubscriptionManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -44,6 +45,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SimCard
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sms
@@ -53,6 +56,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -77,6 +81,7 @@ private enum class SmsThemeMode { LIGHT, BLACK, NAVY, GLASS }
 private enum class SmsFontChoice { SYSTEM, CUSTOM }
 
 private data class ContactEntry(val name: String, val number: String)
+private data class SimOption(val subscriptionId: Int, val slotIndex: Int, val label: String)
 private data class ThreadPreview(
     val threadId: Long,
     val sender: String,
@@ -933,6 +938,16 @@ private fun ComposeScreen(
     var contacts by remember { mutableStateOf(emptyList<ContactEntry>()) }
     var showContacts by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
+    var simOptions by remember { mutableStateOf(emptyList<SimOption>()) }
+    var selectedSubscriptionId by remember { mutableIntStateOf(defaultSmsSubscriptionId()) }
+    var simMenuExpanded by remember { mutableStateOf(false) }
+    val selectedSim = simOptions.firstOrNull { it.subscriptionId == selectedSubscriptionId }
+    val simArrowRotation by androidx.compose.animation.core.animateFloatAsState(if (simMenuExpanded) 180f else 0f, label = "simArrow")
+
+    fun refreshSimOptions() {
+        simOptions = readAvailableSims(context, strings)
+        if (simOptions.none { it.subscriptionId == selectedSubscriptionId }) simOptions.firstOrNull()?.let { selectedSubscriptionId = it.subscriptionId }
+    }
 
     fun loadContacts() {
         if (context.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return
@@ -942,9 +957,13 @@ private fun ComposeScreen(
     val contactsPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) loadContacts() else Toast.makeText(context, strings.contactsPermission, Toast.LENGTH_LONG).show()
     }
+    val phoneStatePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) { refreshSimOptions(); simMenuExpanded = true }
+        else Toast.makeText(context, strings.simPermissionHint, Toast.LENGTH_LONG).show()
+    }
     val smsPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
-            sendSmsNow(context, selectedRecipients.toList(), body, strings, onSent)
+            sendSmsNow(context, selectedRecipients.toList(), body, strings, selectedSubscriptionId, onSent)
             sending = false
         } else {
             sending = false
