@@ -50,7 +50,7 @@ object SmsInboxRepository {
         if (Telephony.Sms.getDefaultSmsPackage(context) != context.packageName) return false
         return try {
             val address = recipients.joinToString(";")
-            val threadId = Telephony.Threads.getOrCreateThreadId(context, recipients)
+            val threadId = Telephony.Threads.getOrCreateThreadId(context, recipients.toSet())
             val values = ContentValues().apply {
                 put(Telephony.Sms.ADDRESS, address)
                 put(Telephony.Sms.BODY, body)
