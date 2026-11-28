@@ -12,7 +12,7 @@ import androidx.core.app.NotificationManagerCompat
 object SmsNotificationHelper {
     private const val CHANNEL_ID = "smsentry_incoming_sms"
 
-    fun showIncoming(context: Context, sender: String, blocked: Boolean) {
+    fun showIncoming(context: Context, sender: String, blocked: Boolean, isMms: Boolean = false) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -39,9 +39,9 @@ object SmsNotificationHelper {
             .getString("ui_language", "fa") != "en"
         val title = sender.ifBlank { "SMS" }
         val content = if (isPersian) {
-            if (blocked) "پیام در قرنطینه قرار گرفت" else "پیامک جدید دریافت شد"
+            if (blocked) "پیام در قرنطینه قرار گرفت" else if (isMms) "پیام چندرسانه‌ای جدید دریافت شد" else "پیامک جدید دریافت شد"
         } else {
-            if (blocked) "Message moved to quarantine" else "New SMS received"
+            if (blocked) "Message moved to quarantine" else if (isMms) "New MMS received" else "New SMS received"
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.sym_action_email)
