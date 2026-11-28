@@ -1137,11 +1137,27 @@ private fun ComposeScreen(
     }
 }
 
+private fun defaultSmsSubscriptionId(): Int = runCatching {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) SmsManager.getDefaultSmsSubscriptionId() else -1
+}.getOrDefault(-1)
+
+private fun readAvailableSims(context: Context, strings: UiStrings): List<SimOption> {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) return emptyList()
+    return runCatching {
+        context.getSystemService(SubscriptionManager::class.java)?.activeSubscriptionInfoList.orEmpty().map { info ->
+            val carrier = info.carrierName?.toString()?.takeIf { it.isNotBlank() }
+            val display = info.displayName?.toString()?.takeIf { it.isNotBlank() }
+            SimOption(info.subscriptionId, info.simSlotIndex.coerceAtLeast(0), carrier ?: display ?: strings.simSlot(info.simSlotIndex + 1))
+        }.sortedBy { it.slotIndex }
+    }.getOrDefault(emptyList())
+}
+
 private fun sendSmsNow(
     context: Context,
     recipients: List<String>,
     body: String,
     strings: UiStrings,
+    subscriptionId: Int,
     onSent: (List<String>, String) -> Unit
 ) {
     val normalizedRecipients = recipients.map { recipient ->
@@ -1152,7 +1168,13 @@ private fun sendSmsNow(
         return
     }
     try {
-        val manager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val manager = if (subscriptionId >= 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            context.getSystemService(SmsManager::class.java)?.createForSubscriptionId(subscriptionId)
+                ?: SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
+        } else if (subscriptionId >= 0) {
+            @Suppress("DEPRECATION")
+            SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             context.getSystemService(SmsManager::class.java) ?: SmsManager.getDefault()
         } else {
             @Suppress("DEPRECATION")
@@ -1600,7 +1622,12 @@ private class UiStrings(val fa: Boolean) {
     val messageHint get() = if (fa) "پیامت را بنویس…" else "Write your message…"
     val remove get() = if (fa) "حذف" else "Remove"
     val sending get() = if (fa) "در حال ارسال…" else "Sending…"
-    val send get() = if (fa) "ارسال پیامک" else "Send SMS"
+    val send get() = if (fa) "ارسال" else "Send"
+    val chooseSim get() = if (fa) "انتخاب سیم‌کارت" else "Choose SIM"
+    val simForSend get() = if (fa) "ارسال با" else "Send via"
+    val defaultSim get() = if (fa) "سیم‌کارت پیش‌فرض" else "Default SIM"
+    val simPermissionHint get() = if (fa) "برای نمایش و انتخاب سیم‌کارت‌ها، مجوز تلفن لازم است." else "Phone permission is needed to list and select SIM cards."
+    fun simSlot(slot: Int) = if (fa) "سیم‌کارت $slot" else "SIM $slot"
     val done get() = if (fa) "انجام شد" else "Done"
     val searchContacts get() = if (fa) "جست‌وجوی مخاطب" else "Search contacts"
     val selectAll get() = if (fa) "انتخاب همه" else "Select all"
