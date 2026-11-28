@@ -39,6 +39,22 @@ class SmsRuleEngineTest {
         assertEquals(MessageDecision.BLOCK, result.decision)
     }
 
+    @Test fun allowedKeywordOverridesBlockedKeyword() {
+        val result = SmsRuleEngine.classify(
+            "5000", "اطلاعیه مهم مدرسه",
+            SmsRuleSet(blockedKeywords = setOf("مدرسه"), allowedKeywords = setOf("اطلاعیه مهم"))
+        )
+        assertEquals(MessageDecision.ALLOW, result.decision)
+    }
+
+    @Test fun normalizedArabicDigitsMatchBlockedPhrase() {
+        val result = SmsRuleEngine.classify(
+            "5000", "ارسال پیام تبلیغاتی ١٢٣",
+            SmsRuleSet(blockedKeywords = setOf("تبلیغاتی 123"))
+        )
+        assertEquals(MessageDecision.BLOCK, result.decision)
+    }
+
     @Test fun highConfidenceSpamPatternBlocks() {
         val result = SmsRuleEngine.classify("5000", "برنده شدید، جایزه ویژه")
         assertEquals(MessageDecision.BLOCK, result.decision)
