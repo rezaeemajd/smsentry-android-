@@ -397,6 +397,18 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
                                 } else Toast.makeText(context, strings.restoreNeedsDefault, Toast.LENGTH_LONG).show()
                             },
                             onRemoveQuarantine = { QuarantineStore.remove(context, it.id); refresh() },
+                            onRemoveQuarantineMany = { items -> items.forEach { QuarantineStore.remove(context, it.id) }; refresh() },
+                            onRestoreQuarantineMany = { items ->
+                                var restored = 0
+                                items.forEach { item ->
+                                    if (SmsInboxRepository.insert(context, item.sender, item.body, item.receivedAt)) {
+                                        QuarantineStore.remove(context, item.id)
+                                        restored++
+                                    }
+                                }
+                                refresh()
+                                Toast.makeText(context, if (fa) "$restored مورد بازیابی شد." else "$restored items restored.", Toast.LENGTH_LONG).show()
+                            },
                             onExport = { exportLauncher.launch("SMSentry-messages.csv") },
                             modifier = Modifier.padding(padding)
                         )
@@ -1074,6 +1086,8 @@ private fun SettingsScreen(
     quarantine: List<QuarantinedSms>,
     onRestore: (QuarantinedSms) -> Unit,
     onRemoveQuarantine: (QuarantinedSms) -> Unit,
+    onRemoveQuarantineMany: (List<QuarantinedSms>) -> Unit,
+    onRestoreQuarantineMany: (List<QuarantinedSms>) -> Unit,
     onExport: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1082,6 +1096,9 @@ private fun SettingsScreen(
     var allowedWords by remember { mutableStateOf(SmsRuleStore.rules(context).allowedKeywords) }
     var blockedSenders by remember { mutableStateOf(SmsRuleStore.rules(context).blockedSenders) }
     var allowedSenders by remember { mutableStateOf(SmsRuleStore.rules(context).allowedSenders) }
+    var selectedQuarantineIds by remember { mutableStateOf(setOf<String>()) }
+    var confirmQuarantineDelete by remember { mutableStateOf(false) }
+    val selectedQuarantine = quarantine.filter { it.id in selectedQuarantineIds }
 
     LazyColumn(
         modifier.fillMaxSize(),
@@ -1144,16 +1161,51 @@ private fun SettingsScreen(
         item {
             SettingsGroup("${strings.quarantine} (${quarantine.size})") {
                 if (quarantine.isEmpty()) Text(strings.quarantineEmpty, style = MaterialTheme.typography.bodySmall)
-                quarantine.take(30).forEach { item ->
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(item.sender, fontWeight = FontWeight.SemiBold)
-                        Text(item.body, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                        Row {
-                            TextButton(onClick = { onRestore(item) }) { Text(strings.restore) }
-                            TextButton(onClick = { onRemoveQuarantine(item) }) { Text(strings.delete) }
+                else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = {
+                            selectedQuarantineIds = if (selectedQuarantineIds.size == quarantine.size) emptySet()
+                            else quarantine.map { it.id }.toSet()
+                        }) { Text(if (selectedQuarantineIds.size == quarantine.size) strings.clearSelection else strings.selectAll) }
+                        Spacer(Modifier.weight(1f))
+                        if (selectedQuarantine.isNotEmpty()) {
+                            Text("${selectedQuarantine.size}")
+                            TextButton(onClick = { onRestoreQuarantineMany(selectedQuarantine); selectedQuarantineIds = emptySet() }) { Text(strings.restoreSelected) }
+                            TextButton(onClick = { confirmQuarantineDelete = true }) { Text(strings.deleteSelected) }
                         }
                     }
-                    HorizontalDivider()
+                    quarantine.forEach { item ->
+                        val checked = item.id in selectedQuarantineIds
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = checked, onCheckedChange = {
+                                selectedQuarantineIds = if (checked) selectedQuarantineIds - item.id else selectedQuarantineIds + item.id
+                            })
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(item.sender, fontWeight = FontWeight.SemiBold)
+                                Text(item.body, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                Row {
+                                    TextButton(onClick = { onRestore(item) }) { Text(strings.restore) }
+                                    TextButton(onClick = { onRemoveQuarantine(item); selectedQuarantineIds = selectedQuarantineIds - item.id }) { Text(strings.delete) }
+                                }
+                            }
+                        }
+                        HorizontalDivider()
+                    }
+                }
+                if (confirmQuarantineDelete) {
+                    AlertDialog(
+                        onDismissRequest = { confirmQuarantineDelete = false },
+                        title = { Text(strings.deleteSelected) },
+                        text = { Text(strings.confirmQuarantineDelete) },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                confirmQuarantineDelete = false
+                                onRemoveQuarantineMany(selectedQuarantine)
+                                selectedQuarantineIds = emptySet()
+                            }) { Text(strings.delete) }
+                        },
+                        dismissButton = { TextButton(onClick = { confirmQuarantineDelete = false }) { Text(strings.cancel) } }
+                    )
                 }
             }
         }
@@ -1393,6 +1445,8 @@ private class UiStrings(val fa: Boolean) {
     val restore get() = if (fa) "بازیابی" else "Restore"
     val delete get() = if (fa) "حذف" else "Delete"
     val deleteSelected get() = if (fa) "حذف موارد انتخاب‌شده" else "Delete selected"
+    val restoreSelected get() = if (fa) "بازیابی انتخاب‌شده‌ها" else "Restore selected"
+    val confirmQuarantineDelete get() = if (fa) "موارد انتخاب‌شده از قرنطینه پاک می‌شوند و قابل بازگشت نیستند." else "Selected quarantine items will be permanently removed and cannot be recovered."
     val confirmBulkDelete get() = if (fa) "تمام پیامک‌های گفتگوهای انتخاب‌شده از صندوق پیامک دستگاه حذف می‌شوند. این عملیات قابل بازگشت نیست." else "All SMS in the selected conversations will be deleted from the device inbox. This cannot be undone."
 
     val localPrivacy get() = if (fa) "پیام‌ها و قوانین روی دستگاه پردازش می‌شوند؛ SMSentry محتوای پیامک را به سرور ارسال نمی‌کند." else "Messages and rules are processed on-device. SMSentry does not upload SMS content."
