@@ -21,7 +21,11 @@ data class SmsRuleSet(
 
 object SmsRuleEngine {
     private val otpContext = Regex("(?i)(رمز|کد|code|otp|verification|تایید|تأیید|ورود)")
-    private val bankContext = Regex("(?i)(بانک|bank|برداشت|واریز|مانده|کارت|تراکنش|خرید|انتقال|پرداخت|شاپرک|رمز پویا)")
+    private val bankContext = Regex(
+        "(?i)(بانک|bank|شاپرک|رمز پویا|تراکنش|مانده حساب|موجودی حساب|پرداخت موفق|" +
+            "برداشت.{0,25}(ریال|تومان|کارت|حساب)|واریز.{0,25}(ریال|تومان|کارت|حساب)|" +
+            "کارت.{0,25}(برداشت|خرید|پرداخت))"
+    )
     private val highConfidenceSpam = Regex("(?i)(لغو\\s*11|لغو\\s*تبلیغات|جوایز?\\s*ویژه|برنده\\s*شدید|سود\\s*تضمینی|وام\\s*فوری)")
 
     fun normalize(input: String): String {
@@ -44,17 +48,26 @@ object SmsRuleEngine {
         }.lowercase().trim()
     }
 
+    private fun senderMatches(sender: String, rule: String): Boolean {
+        val normalizedSender = normalize(sender).filter { it.isLetterOrDigit() || it == '+' }
+        val normalizedRule = normalize(rule).filter { it.isLetterOrDigit() || it == '+' }
+        if (normalizedSender.isBlank() || normalizedRule.isBlank()) return false
+        if (normalizedSender == normalizedRule) return true
+        // Short numeric sender IDs can be prefixes; ordinary phone numbers must match exactly.
+        return normalizedRule.all(Char::isDigit) &&
+            normalizedRule.length in 3..6 &&
+            normalizedSender.startsWith(normalizedRule)
+    }
+
     fun classify(sender: String, body: String, rules: SmsRuleSet = SmsRuleSet()): SmsRuleResult {
-        val normalizedSender = normalize(sender)
         val normalizedBody = normalize(body)
 
-        // Explicit allow rules have precedence, as users expect.
-        rules.allowedSenders.map(::normalize).firstOrNull { it.isNotBlank() && normalizedSender.contains(it) }
+        rules.allowedSenders.firstOrNull { senderMatches(sender, it) }
             ?.let { return SmsRuleResult(MessageDecision.ALLOW, "شماره در فهرست مجاز است", it) }
         rules.allowedKeywords.map(::normalize).firstOrNull { it.isNotBlank() && normalizedBody.contains(it) }
             ?.let { return SmsRuleResult(MessageDecision.ALLOW, "پیام شامل واژه مجاز است", it) }
 
-        // Conservative protection: never automatically block likely OTP or financial messages.
+        // Conservative protection: likely OTP and financial messages are never auto-blocked.
         if (otpContext.containsMatchIn(normalizedBody)) {
             return SmsRuleResult(MessageDecision.PROTECT, "احتمالاً پیام رمز یا تأیید هویت است")
         }
@@ -62,7 +75,7 @@ object SmsRuleEngine {
             return SmsRuleResult(MessageDecision.PROTECT, "احتمالاً پیام بانکی یا تراکنشی است")
         }
 
-        rules.blockedSenders.map(::normalize).firstOrNull { it.isNotBlank() && normalizedSender.contains(it) }
+        rules.blockedSenders.firstOrNull { senderMatches(sender, it) }
             ?.let { return SmsRuleResult(MessageDecision.BLOCK, "شماره با قانون مسدودسازی تطبیق دارد", it) }
         rules.blockedKeywords.map(::normalize).firstOrNull { it.isNotBlank() && normalizedBody.contains(it) }
             ?.let { return SmsRuleResult(MessageDecision.BLOCK, "متن با واژه مسدودشده تطبیق دارد", it) }
