@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.app.role.RoleManager
 import android.content.ContentResolver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Typeface
 import android.net.Uri
@@ -138,6 +140,7 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
     var inboxFilter by remember { mutableStateOf(InboxFilter.ALL) }
     var inbox by remember { mutableStateOf(SmsInboxRepository.latest(context, 5000)) }
     var threadMessages by remember { mutableStateOf(emptyList<InboxSms>()) }
+    var draftMessage by remember { mutableStateOf("") }
     var quarantine by remember { mutableStateOf(QuarantineStore.list(context)) }
     var showMenu by remember { mutableStateOf(false) }
     var showDefaultRoleDialog by remember { mutableStateOf(false) }
@@ -415,7 +418,8 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
                         SmsPage.THREAD -> ThreadScreen(
                             messages = threadMessages,
                             strings = strings,
-                            onReply = { page = SmsPage.COMPOSE },
+                            onReply = { draftMessage = ""; page = SmsPage.COMPOSE },
+                            onForward = { text -> draftMessage = text; page = SmsPage.COMPOSE },
                             onRefresh = {
                                 selectedThread?.let { threadMessages = SmsInboxRepository.conversation(context, it) }
                             },
@@ -426,6 +430,7 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
                             initialRecipients = if (selectedThread != null) {
                                 threadMessages.firstOrNull { it.type == Telephony.Sms.MESSAGE_TYPE_INBOX }?.sender?.let { listOf(it) } ?: emptyList()
                             } else emptyList(),
+                            initialBody = draftMessage,
                             onCancel = { page = if (selectedThread != null) SmsPage.THREAD else SmsPage.INBOX },
                             onSent = { recipients, body ->
                                 SmsInboxRepository.insertSent(context, recipients, body, System.currentTimeMillis())
@@ -809,10 +814,33 @@ private fun ThreadScreen(
     messages: List<InboxSms>,
     strings: UiStrings,
     onReply: () -> Unit,
+    onForward: (String) -> Unit,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    val selectedMessages = messages.filter { it.id in selectedIds }
+    val selectedText = selectedMessages.sortedBy { it.receivedAt }.joinToString("\n") { it.body }
     Column(modifier.fillMaxSize()) {
+        if (messages.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (selectedIds.isEmpty()) strings.selectMessages else "${selectedIds.size} ${strings.selected}", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                TextButton(onClick = { selectedIds = if (selectedIds.size == messages.size) emptySet() else messages.map { it.id }.toSet() }) { Text(if (selectedIds.size == messages.size) strings.clearSelection else strings.selectAll) }
+                if (selectedIds.isNotEmpty()) {
+                    TextButton(onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("SMSentry", selectedText))
+                        Toast.makeText(context, strings.copied, Toast.LENGTH_SHORT).show()
+                    }) { Text(strings.copy) }
+                    TextButton(onClick = {
+                        val intent = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, selectedText) }
+                        context.startActivity(Intent.createChooser(intent, strings.share))
+                    }) { Text(strings.share) }
+                    TextButton(onClick = { onForward(selectedText); selectedIds = emptySet() }) { Text(strings.forward) }
+                }
+            }
+        }
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(14.dp),
@@ -820,14 +848,16 @@ private fun ThreadScreen(
         ) {
             items(messages, key = { it.id }) { sms ->
                 val sent = sms.type == Telephony.Sms.MESSAGE_TYPE_SENT
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = if (sent) Arrangement.End else Arrangement.Start) {
+                val selected = sms.id in selectedIds
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = if (sent) Arrangement.End else Arrangement.Start) {
+                    Checkbox(checked = selected, onCheckedChange = { checked -> selectedIds = if (checked) selectedIds + sms.id else selectedIds - sms.id })
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = if (sent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier.widthIn(max = 320.dp)
                     ) {
                         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(sms.body, style = MaterialTheme.typography.bodyLarge)
+                            Text(sms.body, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.clickable { selectedIds = if (selected) selectedIds - sms.id else selectedIds + sms.id })
                             Text(formatSmsDate(sms.receivedAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -847,6 +877,7 @@ private fun ThreadScreen(
 private fun ComposeScreen(
     strings: UiStrings,
     initialRecipients: List<String>,
+    initialBody: String,
     onCancel: () -> Unit,
     onSent: (List<String>, String) -> Unit,
     modifier: Modifier = Modifier
@@ -854,7 +885,7 @@ private fun ComposeScreen(
     val context = LocalContext.current
     var recipientInput by remember { mutableStateOf("") }
     var selectedRecipients by remember { mutableStateOf(initialRecipients.toSet()) }
-    var body by remember { mutableStateOf("") }
+    var body by remember(initialBody) { mutableStateOf(initialBody) }
     var contactQuery by remember { mutableStateOf("") }
     var contacts by remember { mutableStateOf(emptyList<ContactEntry>()) }
     var showContacts by remember { mutableStateOf(false) }
@@ -1453,6 +1484,12 @@ private class UiStrings(val fa: Boolean) {
     val restoreNeedsDefault get() = if (fa) "برای بازیابی، SMSentry باید برنامه پیامک پیش‌فرض باشد." else "SMSentry must be the default SMS app to restore."
     val replyHint get() = if (fa) "برای پاسخ، پیام جدید بنویس" else "Write a new reply"
     val reply get() = if (fa) "پاسخ" else "Reply"
+    val selectMessages get() = if (fa) "برای انتخاب پیام‌ها، مربع‌ها را بزنید" else "Select messages using the checkboxes"
+    val selected get() = if (fa) "انتخاب‌شده" else "selected"
+    val copy get() = if (fa) "کپی" else "Copy"
+    val copied get() = if (fa) "پیام‌ها کپی شدند." else "Messages copied."
+    val share get() = if (fa) "اشتراک‌گذاری" else "Share"
+    val forward get() = if (fa) "ارسال مجدد" else "Forward"
     val to get() = if (fa) "گیرنده" else "To"
     val chooseContacts get() = if (fa) "انتخاب مخاطب" else "Choose contacts"
     val numberOrRecipient get() = if (fa) "شماره یا مخاطب" else "Number or recipient"
