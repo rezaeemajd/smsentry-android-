@@ -347,6 +347,15 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean, smsChangeVersion: Int) {
                             strings = strings,
                             onFilter = { inboxFilter = it },
                             onOpen = ::openThread,
+                            onDeleteThreads = { ids ->
+                                if (!isDefaultSmsApp) {
+                                    Toast.makeText(context, strings.defaultNeeded, Toast.LENGTH_LONG).show()
+                                } else {
+                                    val deleted = SmsInboxRepository.deleteThreads(context, ids)
+                                    refresh()
+                                    Toast.makeText(context, if (fa) "$deleted پیام حذف شد." else "$deleted messages deleted.", Toast.LENGTH_LONG).show()
+                                }
+                            },
                             onRefresh = refresh,
                             onSetDefault = { showDefaultRoleDialog = true },
                             isDefaultSmsApp = isDefaultSmsApp,
@@ -574,6 +583,7 @@ private fun InboxScreen(
     strings: UiStrings,
     onFilter: (InboxFilter) -> Unit,
     onOpen: (Long) -> Unit,
+    onDeleteThreads: (Set<Long>) -> Unit,
     onRefresh: () -> Unit,
     onSetDefault: () -> Unit,
     isDefaultSmsApp: Boolean,
@@ -600,6 +610,8 @@ private fun InboxScreen(
                 )
             }.sortedByDescending { it.date }
     }
+    var selectedThreads by remember { mutableStateOf(setOf<Long>()) }
+    var confirmBulkDelete by remember { mutableStateOf(false) }
     val filtered = previews.filter { item ->
         val searchMatch = query.isBlank() ||
             item.sender.contains(query, true) || item.preview.contains(query, true)
@@ -631,10 +643,43 @@ private fun InboxScreen(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FilterPill(strings.all, filter == InboxFilter.ALL) { onFilter(InboxFilter.ALL) }
-            FilterPill(strings.personal, filter == InboxFilter.PERSONAL) { onFilter(InboxFilter.PERSONAL) }
-            FilterPill(strings.promotions, filter == InboxFilter.PROMO) { onFilter(InboxFilter.PROMO) }
-            FilterPill(strings.protected, filter == InboxFilter.PROTECTED) { onFilter(InboxFilter.PROTECTED) }
+            FilterPill(strings.all, filter == InboxFilter.ALL) { onFilter(InboxFilter.ALL); selectedThreads = emptySet() }
+            FilterPill(strings.personal, filter == InboxFilter.PERSONAL) { onFilter(InboxFilter.PERSONAL); selectedThreads = emptySet() }
+            FilterPill(strings.promotions, filter == InboxFilter.PROMO) { onFilter(InboxFilter.PROMO); selectedThreads = emptySet() }
+            FilterPill(strings.protected, filter == InboxFilter.PROTECTED) { onFilter(InboxFilter.PROTECTED); selectedThreads = emptySet() }
+        }
+        if (filtered.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TextButton(onClick = {
+                    selectedThreads = if (selectedThreads.size == filtered.size) emptySet()
+                    else filtered.map { it.threadId }.toSet()
+                }) { Text(if (selectedThreads.size == filtered.size) strings.clearSelection else strings.selectAll) }
+                if (selectedThreads.isNotEmpty()) {
+                    Text("${selectedThreads.size}", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { confirmBulkDelete = true }) { Text(strings.deleteSelected) }
+                }
+            }
+        }
+        if (confirmBulkDelete) {
+            AlertDialog(
+                onDismissRequest = { confirmBulkDelete = false },
+                title = { Text(strings.deleteSelected) },
+                text = { Text(strings.confirmBulkDelete) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val targets = selectedThreads
+                        confirmBulkDelete = false
+                        onDeleteThreads(targets)
+                        selectedThreads = emptySet()
+                    }) { Text(strings.delete) }
+                },
+                dismissButton = { TextButton(onClick = { confirmBulkDelete = false }) { Text(strings.cancel) } }
+            )
         }
         if (filtered.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -651,7 +696,21 @@ private fun InboxScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(filtered, key = { it.threadId }) { item ->
-                    ConversationCard(item, strings) { onOpen(item.threadId) }
+                    val isSelected = item.threadId in selectedThreads
+                    ConversationCard(
+                        item = item,
+                        strings = strings,
+                        selected = isSelected,
+                        selectionMode = selectedThreads.isNotEmpty(),
+                        onToggleSelection = {
+                            selectedThreads = if (isSelected) selectedThreads - item.threadId else selectedThreads + item.threadId
+                        },
+                        onClick = {
+                            if (selectedThreads.isNotEmpty()) {
+                                selectedThreads = if (isSelected) selectedThreads - item.threadId else selectedThreads + item.threadId
+                            } else onOpen(item.threadId)
+                        }
+                    )
                 }
             }
         }
@@ -675,7 +734,14 @@ private fun FilterPill(text: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ConversationCard(item: ThreadPreview, strings: UiStrings, onClick: () -> Unit) {
+private fun ConversationCard(
+    item: ThreadPreview,
+    strings: UiStrings,
+    selected: Boolean,
+    selectionMode: Boolean,
+    onToggleSelection: () -> Unit,
+    onClick: () -> Unit
+) {
     val colors = MaterialTheme.colorScheme
     val avatarColor = colors.primary.copy(alpha = 0.18f)
     Card(
@@ -717,7 +783,9 @@ private fun ConversationCard(item: ThreadPreview, strings: UiStrings, onClick: (
                     if (item.count > 1) Text("${item.count} ${strings.messages}", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                 }
             }
-            if (item.unread) {
+            if (selectionMode || selected) {
+                Checkbox(checked = selected, onCheckedChange = { onToggleSelection() })
+            } else if (item.unread) {
                 Spacer(Modifier.width(8.dp))
                 Box(Modifier.size(9.dp).clip(CircleShape).background(colors.primary))
             }
@@ -1325,6 +1393,9 @@ private class UiStrings(val fa: Boolean) {
     val quarantineEmpty get() = if (fa) "قرنطینه خالی است" else "Quarantine is empty"
     val restore get() = if (fa) "بازیابی" else "Restore"
     val delete get() = if (fa) "حذف" else "Delete"
+    val deleteSelected get() = if (fa) "حذف موارد انتخاب‌شده" else "Delete selected"
+    val confirmBulkDelete get() = if (fa) "تمام پیامک‌های گفتگوهای انتخاب‌شده از صندوق پیامک دستگاه حذف می‌شوند. این عملیات قابل بازگشت نیست." else "All SMS in the selected conversations will be deleted from the device inbox. This cannot be undone."
+    val cancel get() = if (fa) "انصراف" else "Cancel"
     val localPrivacy get() = if (fa) "پیام‌ها و قوانین روی دستگاه پردازش می‌شوند؛ SMSentry محتوای پیامک را به سرور ارسال نمی‌کند." else "Messages and rules are processed on-device. SMSentry does not upload SMS content."
     val restoreNeedsDefault get() = if (fa) "برای بازیابی، SMSentry باید برنامه پیامک پیش‌فرض باشد." else "SMSentry must be the default SMS app to restore."
     val replyHint get() = if (fa) "برای پاسخ، پیام جدید بنویس" else "Write a new reply"
