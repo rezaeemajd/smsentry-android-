@@ -18,9 +18,12 @@ object QuarantineStore {
     private const val KEY = "quarantine_json"
     private const val MAX_ITEMS = 100
 
-    fun add(context: Context, sender: String, body: String, receivedAt: Long, reason: String) {
+    fun hasCapacity(context: Context): Boolean = list(context).size < MAX_ITEMS
+
+    fun add(context: Context, sender: String, body: String, receivedAt: Long, reason: String): Boolean {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val current = runCatching { JSONArray(prefs.getString(KEY, "[]")) }.getOrDefault(JSONArray())
+        if (current.length() >= MAX_ITEMS) return false
         val entry = JSONObject()
             .put("id", "${receivedAt}_${sender.hashCode()}_${body.hashCode()}")
             .put("sender", sender)
@@ -28,10 +31,9 @@ object QuarantineStore {
             .put("receivedAt", receivedAt)
             .put("reason", reason)
         val next = JSONArray().put(entry)
-        for (index in 0 until minOf(current.length(), MAX_ITEMS - 1)) {
-            next.put(current.getJSONObject(index))
-        }
+        for (index in 0 until current.length()) next.put(current.getJSONObject(index))
         prefs.edit().putString(KEY, next.toString()).apply()
+        return true
     }
 
     fun list(context: Context): List<QuarantinedSms> {
