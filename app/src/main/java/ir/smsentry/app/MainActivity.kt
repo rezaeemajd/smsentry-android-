@@ -1143,6 +1143,21 @@ private fun queryDisplayName(context: Context, uri: Uri): String {
     }.getOrDefault("")
 }
 
+private fun localizeSmsReason(reason: String, strings: UiStrings): String {
+    if (strings.fa) return reason
+    return when (reason) {
+        "شماره در فهرست مجاز است" -> "Sender is on the allow list"
+        "پیام شامل واژه مجاز است" -> "Message matched an allowed keyword"
+        "احتمالاً پیام رمز یا تأیید هویت است" -> "Likely an OTP or verification message"
+        "احتمالاً پیام بانکی یا تراکنشی است" -> "Likely a banking or transaction message"
+        "شماره با قانون مسدودسازی تطبیق دارد" -> "Sender matched a block rule"
+        "متن با واژه مسدودشده تطبیق دارد" -> "Message matched a blocked keyword"
+        "الگوی تبلیغاتی پر اطمینان شناسایی شد" -> "High-confidence promotional pattern detected"
+        "ذخیره پیام در صندوق پیامک ناموفق بود؛ برای بازیابی بررسی کنید" -> "Could not save to inbox; check quarantine for recovery"
+        else -> reason
+    }
+}
+
 private fun formatSmsDate(time: Long): String {
     val date = Date(time)
     val now = Date()
@@ -1198,6 +1213,7 @@ private class UiStrings(val fa: Boolean) {
     val importFont get() = if (fa) "وارد کردن فایل فونت (TTF/OTF)" else "Import font file (TTF/OTF)"
     val fontImported get() = if (fa) "فونت وارد و فعال شد." else "Font imported and activated."
     val fontImportFailed get() = if (fa) "واردکردن فونت ناموفق بود" else "Font import failed"
+    val reapplyComplete get() = if (fa) "بررسی پیام‌های صندوق انجام شد." else "Inbox recheck completed."
     val otpSettings get() = if (fa) "رمز یکبارمصرف" else "One-time passwords"
     val autoCopyOtp get() = if (fa) "کپی خودکار رمز" else "Auto-copy OTP"
     val otpPrivacy get() = if (fa) "کپی رمز فقط با فعال‌سازی شما؛ پردازش محلی" else "Copies only when enabled; processed locally"
