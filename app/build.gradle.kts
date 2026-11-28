@@ -53,6 +53,8 @@ android {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
+    // Mature MMS PDU parsing, carrier download, and Telephony provider persistence.
+    implementation("com.klinkerapps:android-smsmms:5.2.6")
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation(platform("androidx.compose:compose-bom:2025.01.00"))
     implementation("androidx.compose.ui:ui")
