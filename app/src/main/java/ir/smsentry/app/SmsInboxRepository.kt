@@ -67,10 +67,23 @@ object SmsInboxRepository {
         }
     }
 
-    fun latest(context: Context, limit: Int = 500): List<InboxSms> {
-        return query(context, "${Telephony.Sms.TYPE}=?", arrayOf(Telephony.Sms.MESSAGE_TYPE_INBOX.toString()), limit)
+    /** Main inbox timeline: incoming and outgoing SMS grouped into provider threads. */
+    fun latest(context: Context, limit: Int = 5000): List<InboxSms> {
+        val visibleTypes = listOf(
+            Telephony.Sms.MESSAGE_TYPE_INBOX,
+            Telephony.Sms.MESSAGE_TYPE_SENT,
+            Telephony.Sms.MESSAGE_TYPE_OUTBOX,
+            Telephony.Sms.MESSAGE_TYPE_FAILED,
+            Telephony.Sms.MESSAGE_TYPE_QUEUED
+        ).joinToString(",")
+        return query(context, "${Telephony.Sms.TYPE} IN ($visibleTypes)", emptyArray(), limit)
             .sortedByDescending { it.receivedAt }
     }
+
+    /** Inbox-only query used by the re-filter operation; sent texts must never be quarantined. */
+    fun latestInbox(context: Context, limit: Int = 5000): List<InboxSms> =
+        query(context, "${Telephony.Sms.TYPE}=?", arrayOf(Telephony.Sms.MESSAGE_TYPE_INBOX.toString()), limit)
+            .sortedByDescending { it.receivedAt }
 
     fun conversation(context: Context, threadId: Long, limit: Int = 300): List<InboxSms> {
         val types = listOf(
@@ -141,7 +154,7 @@ object SmsInboxRepository {
         var moved = 0
         var failed = 0
         val rules = SmsRuleStore.rules(context)
-        val items = latest(context, limit)
+        val items = latestInbox(context, limit)
         for (sms in items) {
             val result = SmsRuleEngine.classify(sms.sender, sms.body, rules)
             if (result.decision != MessageDecision.BLOCK) continue
