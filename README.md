@@ -1,30 +1,35 @@
 # SMSentry Android
 
-**SMSentry** is an early-stage, Persian-first Android SMS app and local spam-filtering experiment. It is built with Kotlin and Jetpack Compose.
+**SMSentry** is a Persian-first Android SMS inbox and offline spam-filtering project built with Kotlin and Jetpack Compose.
 
-## Implemented in the current development branch
+## Current development build (0.3.0)
 
-- Persian RTL settings UI
-- Local allow/block lists for sender numbers and keywords
-- Offline rule engine with Persian/Arabic numeral and Arabic character normalization
-- Conservative protection for messages that look like OTPs or banking/transaction alerts
-- SMS-delivery receiver for the default SMS app
-- Rule-based filtering of incoming SMS delivered through `SMS_DELIVER`
-- Blocked messages are kept in a local, recoverable quarantine (up to 100 entries), rather than silently discarded
-- Basic SMS inbox provider reader and SMS composition/sending flow
-- OTP extraction with ambiguity rejection and opt-in clipboard copy
-- Unit tests for classification and OTP parsing
-- GitHub Actions build/test workflow
+- Conversation-style inbox grouped by Android SMS thread
+- Search across sender/number and message preview
+- Conversation screen with incoming and outgoing SMS bubbles
+- New-message FAB and three-dot overflow menu
+- Contact picker with search, multi-select, and group SMS sending
+- Separate settings screen
+- Persian / English interface with RTL/LTR switching
+- Light, black, navy, and translucent navy themes
+- Import custom TTF/OTF fonts from device storage (e.g. Vazirmatn, Shabnam, Sahel, Estedad); fonts are not bundled in this repository
+- Local allow/block rules for sender numbers, short codes, words, and phrases
+- Offline classifier with Persian/Arabic character and digit normalization
+- OTP and banking/transaction protection heuristics
+- Opt-in local OTP extraction and clipboard copy
+- Reapply current rules to existing inbox SMS; blocked items are quarantined before removal
+- Recoverable local quarantine, capped at 100 messages
+- GitHub Actions build and unit tests
 
-## Important limitations
+## Safety and limitations
 
-This is **not production-ready**. The Android build and tests have not yet been confirmed on a physical device or by a completed CI run.
-
-- Full MMS retrieval, decoding, and inbox support are not implemented. Keep your existing SMS app as default if MMS is important.
-- The current UI is an MVP, not a complete polished conversation-based messaging experience.
-- SMS filtering only applies when SMSentry is the system default SMS app and the system delivers messages through `SMS_DELIVER`.
-- Spam heuristics are conservative and should be reviewed; no heuristic can guarantee perfect classification.
-- OTP clipboard behavior depends on Android version and foreground/background clipboard policy.
+- SMSentry must be selected as the default SMS app for the main SMS delivery/filter path and full SMS Provider access.
+- Full MMS retrieval, decoding, and conversation support are not complete. Keep your previous SMS app as default if MMS is important.
+- Re-filtering existing messages is bounded by available quarantine space. Messages that cannot be safely quarantined remain in the inbox; the app does not intentionally delete them.
+- Filtering is rule-based and offline. No spam classifier can guarantee perfect accuracy; review the quarantine before permanently deleting anything.
+- OTP clipboard copying is opt-in. Android may show clipboard notices or restrict background clipboard access depending on version.
+- Custom font files are imported by the user from a local document picker and stored in app-private storage. The project does not redistribute font binaries.
+- CI build/test is not a substitute for testing on a physical Samsung/Android device. Delivery reports, carrier behavior, MMS, dual-SIM routing, and Android default-role behavior still require device tests.
 
 ## Build
 
@@ -34,19 +39,14 @@ Open the repository in Android Studio and sync Gradle. CI uses JDK 17, Gradle 8.
 gradle assembleDebug testDebugUnitTest
 ```
 
-The GitHub Actions workflow uploads a debug APK only after a successful build.
+A debug APK is uploaded as a GitHub Actions artifact after successful build and tests.
 
 ## Privacy
 
-See [PRIVACY.md](PRIVACY.md) for the project's local-data and permission notes.
+See [PRIVACY.md](PRIVACY.md).
 
-The rule engine and quarantine storage operate locally. SMS body and sender are not sent to a remote service by this project. The quarantine is stored in app preferences and currently has a limit of 100 messages.
+SMS content, contact data, rules, and quarantine are processed locally. The app currently does not request the Internet permission and does not upload SMS content. Android backup is disabled to avoid silently backing up private quarantine data.
 
-## Roadmap
+## License
 
-1. Finish robust default-SMS-role onboarding and runtime permission handling
-2. Implement complete MMS support or explicitly exclude MMS from default-app candidacy
-3. Add conversation UI, message status, search, and safe inbox operations
-4. Add backup/export and quarantine retention controls
-5. Expand Persian spam test corpus and verify on Samsung/Android 13+ devices
-6. Complete CI verification, signing, release APK/AAB, and privacy documentation
+MIT for project source code. Font files are not included; use fonts whose license permits installation and embedding.
