@@ -1,5 +1,6 @@
 package ir.smsentry.app
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.provider.Telephony
@@ -9,10 +10,22 @@ data class InboxSms(
     val sender: String,
     val body: String,
     val receivedAt: Long,
-    val read: Boolean
+    val read: Boolean,
+    val threadId: Long = 0L,
+    val type: Int = Telephony.Sms.MESSAGE_TYPE_INBOX
 )
 
 object SmsInboxRepository {
+    private val projection = arrayOf(
+        Telephony.Sms._ID,
+        Telephony.Sms.ADDRESS,
+        Telephony.Sms.BODY,
+        Telephony.Sms.DATE,
+        Telephony.Sms.READ,
+        Telephony.Sms.THREAD_ID,
+        Telephony.Sms.TYPE
+    )
+
     fun insert(context: Context, sender: String, body: String, receivedAt: Long): Boolean {
         if (Telephony.Sms.getDefaultSmsPackage(context) != context.packageName) return false
         return try {
@@ -33,32 +46,65 @@ object SmsInboxRepository {
         }
     }
 
-    fun latest(context: Context, limit: Int = 50): List<InboxSms> {
+    fun insertSent(context: Context, recipients: List<String>, body: String, sentAt: Long): Boolean {
+        if (Telephony.Sms.getDefaultSmsPackage(context) != context.packageName) return false
         return try {
-            val projection = arrayOf(
-                Telephony.Sms._ID,
-                Telephony.Sms.ADDRESS,
-                Telephony.Sms.BODY,
-                Telephony.Sms.DATE,
-                Telephony.Sms.READ
-            )
+            val address = recipients.joinToString(";")
+            val threadId = Telephony.Threads.getOrCreateThreadId(context, recipients)
+            val values = ContentValues().apply {
+                put(Telephony.Sms.ADDRESS, address)
+                put(Telephony.Sms.BODY, body)
+                put(Telephony.Sms.DATE, sentAt)
+                put(Telephony.Sms.DATE_SENT, sentAt)
+                put(Telephony.Sms.READ, 1)
+                put(Telephony.Sms.SEEN, 1)
+                put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_SENT)
+                put(Telephony.Sms.THREAD_ID, threadId)
+            }
+            context.contentResolver.insert(Telephony.Sms.CONTENT_URI, values) != null
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun latest(context: Context, limit: Int = 500): List<InboxSms> {
+        return query(context, "${Telephony.Sms.TYPE}=?", arrayOf(Telephony.Sms.MESSAGE_TYPE_INBOX.toString()), limit)
+            .sortedByDescending { it.receivedAt }
+    }
+
+    fun conversation(context: Context, threadId: Long, limit: Int = 300): List<InboxSms> {
+        val types = listOf(
+            Telephony.Sms.MESSAGE_TYPE_INBOX,
+            Telephony.Sms.MESSAGE_TYPE_SENT,
+            Telephony.Sms.MESSAGE_TYPE_OUTBOX,
+            Telephony.Sms.MESSAGE_TYPE_FAILED,
+            Telephony.Sms.MESSAGE_TYPE_QUEUED
+        ).joinToString(",")
+        return query(
+            context,
+            "${Telephony.Sms.THREAD_ID}=? AND ${Telephony.Sms.TYPE} IN ($types)",
+            arrayOf(threadId.toString()),
+            limit
+        ).sortedBy { it.receivedAt }
+    }
+
+    private fun query(context: Context, selection: String, args: Array<String>, limit: Int): List<InboxSms> {
+        return try {
             val cursor = context.contentResolver.query(
-                Telephony.Sms.CONTENT_URI,
-                projection,
-                "${Telephony.Sms.TYPE}=?",
-                arrayOf(Telephony.Sms.MESSAGE_TYPE_INBOX.toString()),
-                "${Telephony.Sms.DATE} DESC LIMIT ${limit.coerceIn(1, 100)}"
+                Telephony.Sms.CONTENT_URI, projection, selection, args, "${Telephony.Sms.DATE} DESC"
             ) ?: return emptyList()
             cursor.use {
                 buildList {
-                    while (it.moveToNext()) {
+                    while (it.moveToNext() && size < limit.coerceIn(1, 5000)) {
                         add(
                             InboxSms(
                                 id = it.getLong(0),
                                 sender = it.getString(1).orEmpty(),
                                 body = it.getString(2).orEmpty(),
                                 receivedAt = it.getLong(3),
-                                read = it.getInt(4) != 0
+                                read = it.getInt(4) != 0,
+                                threadId = it.getLong(5),
+                                type = it.getInt(6)
                             )
                         )
                     }
@@ -68,4 +114,47 @@ object SmsInboxRepository {
             emptyList()
         }
     }
+
+    fun markThreadRead(context: Context, threadId: Long) {
+        if (Telephony.Sms.getDefaultSmsPackage(context) != context.packageName) return
+        runCatching {
+            val values = ContentValues().apply {
+                put(Telephony.Sms.READ, 1)
+                put(Telephony.Sms.SEEN, 1)
+            }
+            context.contentResolver.update(
+                Telephony.Sms.CONTENT_URI, values,
+                "${Telephony.Sms.THREAD_ID}=? AND ${Telephony.Sms.TYPE}=?",
+                arrayOf(threadId.toString(), Telephony.Sms.MESSAGE_TYPE_INBOX.toString())
+            )
+        }
+    }
+
+    /**
+     * Re-evaluates existing inbox SMS against current rules.
+     * Each message is first copied to local quarantine; only then is the inbox row removed.
+     */
+    fun reapplyRules(context: Context, limit: Int = 5000): ReapplyResult {
+        if (Telephony.Sms.getDefaultSmsPackage(context) != context.packageName) {
+            return ReapplyResult(0, 0, "SMSentry باید برنامه پیامک پیش‌فرض باشد.")
+        }
+        var moved = 0
+        var failed = 0
+        val rules = SmsRuleStore.rules(context)
+        val items = latest(context, limit)
+        for (sms in items) {
+            val result = SmsRuleEngine.classify(sms.sender, sms.body, rules)
+            if (result.decision != MessageDecision.BLOCK) continue
+            QuarantineStore.add(context, sms.sender, sms.body, sms.receivedAt, result.reason)
+            val deleted = runCatching {
+                context.contentResolver.delete(
+                    ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, sms.id), null, null
+                ) > 0
+            }.getOrDefault(false)
+            if (deleted) moved++ else failed++
+        }
+        return ReapplyResult(moved, failed, "بررسی ${items.size} پیام انجام شد.")
+    }
 }
+
+data class ReapplyResult(val movedToQuarantine: Int, val failed: Int, val message: String)
