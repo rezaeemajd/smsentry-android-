@@ -68,6 +68,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".MmsSentReceiverImpl"
+            android:exported="false" />
+
+        <receiver
             android:name=".MmsDeliverReceiver"
             android:exported="true"
             android:permission="android.permission.BROADCAST_WAP_PUSH">
