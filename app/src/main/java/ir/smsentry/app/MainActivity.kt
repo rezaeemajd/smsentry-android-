@@ -175,6 +175,10 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean) {
             if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_SMS) && !roleManager.isRoleHeld(RoleManager.ROLE_SMS)) {
                 roleLauncher.launch(roleManager.createRequestRoleIntent(RoleManager.ROLE_SMS))
             }
+        } else {
+            val changeDefault = Intent(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT)
+                .putExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME, context.packageName)
+            roleLauncher.launch(changeDefault)
         }
     }
 
@@ -335,7 +339,9 @@ private fun SMSentryApp(isDefaultSmsApp: Boolean) {
                         )
                         SmsPage.COMPOSE -> ComposeScreen(
                             strings = strings,
-                            initialRecipients = emptyList(),
+                            initialRecipients = if (selectedThread != null) {
+                                threadMessages.firstOrNull { it.type == Telephony.Sms.MESSAGE_TYPE_INBOX }?.sender?.let { listOf(it) } ?: emptyList()
+                            } else emptyList(),
                             onCancel = { page = if (selectedThread != null) SmsPage.THREAD else SmsPage.INBOX },
                             onSent = { recipients, body ->
                                 SmsInboxRepository.insertSent(context, recipients, body, System.currentTimeMillis())
@@ -457,7 +463,7 @@ private fun InboxScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val currentRules = remember(context) { SmsRuleStore.rules(context) }
+    val currentRules = SmsRuleStore.rules(context)
     val previews = remember(inbox, currentRules) {
         inbox.groupBy { if (it.threadId > 0) it.threadId else it.id }
             .map { (threadId, messages) ->
@@ -663,8 +669,13 @@ private fun ComposeScreen(
         if (granted) loadContacts() else Toast.makeText(context, strings.contactsPermission, Toast.LENGTH_LONG).show()
     }
     val smsPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) sendSmsNow(context, selectedRecipients.toList(), body, strings, onSent)
-        else Toast.makeText(context, strings.smsPermission, Toast.LENGTH_LONG).show()
+        if (granted) {
+            sendSmsNow(context, selectedRecipients.toList(), body, strings, onSent)
+            sending = false
+        } else {
+            sending = false
+            Toast.makeText(context, strings.smsPermission, Toast.LENGTH_LONG).show()
+        }
     }
 
     val matchingContacts = remember(contacts, contactQuery) {
@@ -735,10 +746,13 @@ private fun ComposeScreen(
                 } else if (context.checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED) {
                     sending = true
                     sendSmsNow(context, selectedRecipients.toList(), body, strings) { recipients, text ->
-                        sending = false
                         onSent(recipients, text)
                     }
-                } else smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+                    sending = false
+                } else {
+                    sending = true
+                    smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+                }
             },
             modifier = Modifier.fillMaxWidth().height(54.dp),
             enabled = !sending
