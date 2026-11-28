@@ -146,6 +146,19 @@ object SmsInboxRepository {
         }.getOrDefault(0)
     }
 
+    /** Deletes only explicitly selected SMS rows, never the surrounding conversation. */
+    fun deleteMessages(context: Context, messageIds: Set<Long>): Int {
+        if (messageIds.isEmpty() || Telephony.Sms.getDefaultSmsPackage(context) != context.packageName) return 0
+        var deleted = 0
+        messageIds.filter { it > 0L }.distinct().forEach { id ->
+            val result = runCatching {
+                context.contentResolver.delete(ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, id), null, null)
+            }.getOrDefault(0)
+            if (result > 0) deleted += result
+        }
+        return deleted
+    }
+
     fun markThreadRead(context: Context, threadId: Long) {
         if (Telephony.Sms.getDefaultSmsPackage(context) != context.packageName) return
         runCatching {
