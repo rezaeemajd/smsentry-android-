@@ -20,14 +20,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
 class MainActivity : ComponentActivity() {
+    private var defaultSmsRole by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { SMSentryHome() }
+        setContent { SMSentryHome(defaultSmsRole) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        defaultSmsRole = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_SMS) == true
     }
 }
 
 @Composable
-private fun SMSentryHome() {
+private fun SMSentryHome(isDefaultSmsApp: Boolean) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("smsentry", Context.MODE_PRIVATE) }
     var autoCopy by remember { mutableStateOf(prefs.getBoolean("auto_copy_otp", false)) }
@@ -37,6 +45,7 @@ private fun SMSentryHome() {
     var allowedSenders by remember { mutableStateOf(prefs.getStringSet("allowed_senders", emptySet())?.toSet() ?: emptySet()) }
     var inbox by remember { mutableStateOf(SmsInboxRepository.latest(context)) }
     var quarantine by remember { mutableStateOf(QuarantineStore.list(context)) }
+    var showRoleWarning by remember { mutableStateOf(false) }
 
     fun saveRule(key: String, newValue: Set<String>, update: (Set<String>) -> Unit) {
         update(newValue)
@@ -45,6 +54,16 @@ private fun SMSentryHome() {
     fun refreshMessages() {
         inbox = SmsInboxRepository.latest(context)
         quarantine = QuarantineStore.list(context)
+    }
+    fun requestSmsRole() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val role = context.getSystemService(RoleManager::class.java)
+            if (role?.isRoleAvailable(RoleManager.ROLE_SMS) == true && !role.isRoleHeld(RoleManager.ROLE_SMS)) {
+                (context as? Activity)?.startActivityForResult(
+                    role.createRequestRoleIntent(RoleManager.ROLE_SMS), 77
+                )
+            }
+        }
     }
 
     MaterialTheme {
@@ -55,22 +74,31 @@ private fun SMSentryHome() {
             ) {
                 Text("SMSentry", style = MaterialTheme.typography.headlineLarge)
                 Text("مدیریت پیامک • فارسی و پردازش محلی", style = MaterialTheme.typography.bodyLarge)
-                val isDefault = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                    context.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_SMS)
-                Button(
-                    onClick = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            val role = context.getSystemService(RoleManager::class.java)
-                            if (role.isRoleAvailable(RoleManager.ROLE_SMS) && !role.isRoleHeld(RoleManager.ROLE_SMS)) {
-                                (context as? Activity)?.startActivityForResult(
-                                    role.createRequestRoleIntent(RoleManager.ROLE_SMS), 77
-                                )
-                            }
+
+                if (showRoleWarning) {
+                    AlertDialog(
+                        onDismissRequest = { showRoleWarning = false },
+                        title = { Text("پیش از تغییر برنامه پیامک") },
+                        text = {
+                            Text("فیلتر SMS در این نسخه فعال می‌شود، اما دریافت و نمایش کامل MMS هنوز پیاده‌سازی نشده است. ممکن است پیام چندرسانه‌ای در SMSentry نمایش داده نشود. اگر MMS برایتان مهم است، فعلاً برنامه قبلی را پیش‌فرض نگه دارید.")
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                showRoleWarning = false
+                                requestSmsRole()
+                            }) { Text("متوجه‌ام؛ ادامه") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showRoleWarning = false }) { Text("انصراف") }
                         }
-                    },
+                    )
+                }
+
+                Button(
+                    onClick = { showRoleWarning = true },
                     modifier = Modifier.fillMaxWidth(),
-                    enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !isDefault
-                ) { Text(if (isDefault) "SMSentry برنامه پیامک پیش‌فرض است" else "انتخاب به‌عنوان برنامه پیامک پیش‌فرض") }
+                    enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !isDefaultSmsApp
+                ) { Text(if (isDefaultSmsApp) "SMSentry برنامه پیامک پیش‌فرض است" else "انتخاب به‌عنوان برنامه پیامک پیش‌فرض") }
 
                 Text(
                     "توجه: فیلتر پیامک معمولی با SMS_DELIVER انجام می‌شود. پشتیبانی کامل MMS هنوز آماده نیست؛ اگر پیام چندرسانه‌ای مهم دریافت می‌کنید، فعلاً برنامه قبلی پیامک را پیش‌فرض نگه دارید.",
