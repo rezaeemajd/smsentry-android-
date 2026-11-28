@@ -149,12 +149,12 @@ object SmsInboxRepository {
      */
     fun reapplyRules(context: Context, limit: Int = 5000): ReapplyResult {
         if (Telephony.Sms.getDefaultSmsPackage(context) != context.packageName) {
-            return ReapplyResult(0, 0, "SMSentry باید برنامه پیامک پیش‌فرض باشد.")
+            return ReapplyResult(0, 0, 0, "SMSentry باید برنامه پیامک پیش‌فرض باشد.")
         }
         var moved = 0
         var failed = 0
         var skipped = 0
-        var available = (100 - QuarantineStore.list(context).size).coerceAtLeast(0)
+        var available = QuarantineStore.remainingCapacity(context)
         val rules = SmsRuleStore.rules(context)
         val items = latestInbox(context, limit)
         for (sms in items) {
